@@ -31,7 +31,7 @@ A native Android streaming companion app for **Baba TTS**, providing an always-o
    - The gear at the top opens Settings: System (default), Light or Dark, plus licences and the app version. The floating overlay is always dark glass.
 
 6. **In-app updates (never automatic):**
-   - Settings → **Check for updates** asks GitHub for a newer `android-v*` release. Nothing is checked, downloaded or installed until the user taps it, and then **Update now**.
+   - Settings → **Check for updates** asks GitHub for a newer `v*` release. Nothing is checked, downloaded or installed until the user taps it, and then **Update now**.
    - The APK must come from this repo's release downloads and match the release's `SHA256SUMS.txt`. Before Android sees it, the app checks it is the same package, a higher `versionCode`, and signed with the same key as the installed copy; Android then shows its own install screen.
    - The first update asks the user to allow **Install unknown apps** for Baba TTS. Updates are blocked while recording or live. The app closes while Android installs the update.
 
@@ -40,7 +40,7 @@ A native Android streaming companion app for **Baba TTS**, providing an always-o
 ## 🏗️ Architecture
 
 ```
-android/
+baba-tts-android/
 ├── app/
 │   ├── src/main/
 │   │   ├── AndroidManifest.xml          # Overlay & Foreground Service permissions
@@ -69,8 +69,7 @@ android/
 │       ├── AudioAndQueueTest.kt         # TTS engine, queue & overlay unit tests
 │       └── *Test.kt                     # Capture config, ducking, monitor, stream key, YouTube API
 ├── build.gradle.kts                     # Root build configuration
-├── settings.gradle.kts                  # Project settings
-└── local.properties                     # Android SDK path configuration
+└── settings.gradle.kts                  # Project settings
 ```
 
 ---
@@ -93,27 +92,27 @@ android/
 ./gradlew assembleDebug
 ```
 Output APK location:
-`android/app/build/outputs/apk/debug/app-debug.apk`
+`app/build/outputs/apk/debug/app-debug.apk`
 
 ### Release signing
-Release builds (`./gradlew assembleRelease`) are minified and signed with the release key in `android/keys/` (or the properties file named by `BABA_TTS_KEYSTORE_PROPERTIES`). `android/keys/keystore.properties`:
+Release builds (`./gradlew assembleRelease`) are minified and signed with the release key in `keys/` (or the properties file named by `BABA_TTS_KEYSTORE_PROPERTIES`). `keys/keystore.properties`:
 ```properties
 storeFile=baba-tts-release.jks
 storePassword=...
 keyAlias=baba-tts
 keyPassword=...
 ```
-- `android/keys/` is git-ignored: the keystore and its passwords must **never be committed or pushed**. Back them up somewhere else too (password manager, USB drive): without them no update can ever be installed over an existing copy.
+- `keys/` is git-ignored: the keystore and its passwords must **never be committed or pushed**. Back them up somewhere else too (password manager, USB drive): without them no update can ever be installed over an existing copy.
 - Without that file, release builds come out unsigned.
 - YouTube sign-in uses one Android OAuth client (with custom URI scheme enabled) for debug and release builds (see below); release keys need no extra OAuth client registration.
 - Releases from v0.0.6-beta on are signed with this key; earlier betas were debug-signed, so they must be uninstalled once.
 
 ### Publishing a release
-Attach the APK as `baba-tts-android-vX.Y.Z-beta.apk` plus a `SHA256SUMS.txt` (`sha256sum` format) to a GitHub prerelease tagged `android-vX.Y.Z-beta`. The in-app updater refuses releases without both.
+Attach the APK as `baba-tts-android-vX.Y.Z-beta.apk` plus a `SHA256SUMS.txt` (`sha256sum` format) to a GitHub prerelease tagged `vX.Y.Z-beta`. The in-app updater refuses releases without both.
 
 ### Install on Device
 ```bash
-adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
 ---
@@ -183,7 +182,7 @@ Because external-browser PKCE web sign-in uses one Android OAuth client across d
      # Windows (PowerShell)
      keytool -list -v -keystore "$env:USERPROFILE\.android\debug.keystore" -alias androiddebugkey -storepass android -keypass android
      ```
-     (Or run `./gradlew signingReport` inside `android/` and copy the `SHA1` under `Variant: debug`.)
+     (Or run `./gradlew signingReport` and copy the `SHA1` under `Variant: debug`.)
 5. **Create the Android OAuth client:**
    - Go to **APIs & Services → Credentials → Create Credentials → OAuth client ID**.
    - Application type: **Android**.

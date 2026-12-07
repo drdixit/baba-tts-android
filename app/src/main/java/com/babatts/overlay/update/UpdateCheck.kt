@@ -16,10 +16,10 @@ data class ReleaseInfo(
 
 /** Finds the newest Android release on GitHub and reads its checksum file. No Android APIs. */
 object UpdateCheck {
-    const val REPO = "drdixit/baba-tts"
+    const val REPO = "drdixit/baba-tts-android"
     const val RELEASES_URL = "https://api.github.com/repos/$REPO/releases?per_page=100"
     const val MAX_RELEASE_PAGES = 10
-    const val TAG_PREFIX = "android-v"
+    const val TAG_PREFIX = "v"
     const val SUMS_NAME = "SHA256SUMS.txt"
     const val MAX_APK_BYTES = 300L * 1024 * 1024
     const val MAX_SUMS_BYTES = 64L * 1024

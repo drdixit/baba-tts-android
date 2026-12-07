@@ -24,7 +24,7 @@ class UpdateCheckTest {
     private fun release(
         tag: String,
         draft: Boolean = false,
-        apk: String? = "baba-tts-${tag}.apk",
+        apk: String? = "baba-tts-android-${tag}.apk",
         sums: Boolean = true,
         apkUrl: String? = null,
         size: Long = 1000
@@ -53,45 +53,46 @@ class UpdateCheckTest {
     fun picksNewestValidAndroidRelease() {
         val found = UpdateCheck.newestRelease(
             json(
-                release("android-v0.0.7-beta"),
-                release("android-v0.0.9-beta", draft = true),
-                release("v0.9.0-beta"),
-                release("android-v0.0.8-beta"),
-                release("android-v0.0.5-beta")
+                release("v0.0.7-beta"),
+                release("v0.0.9-beta", draft = true),
+                release("android-v0.9.0-beta"),
+                release("other-0.9.0-beta"),
+                release("v0.0.8-beta"),
+                release("v0.0.5-beta")
             ),
             "0.0.6-beta"
         )!!
         assertEquals("0.0.8-beta", found.version)
-        assertEquals("$dl/android-v0.0.8-beta/baba-tts-android-v0.0.8-beta.apk", found.apkUrl)
-        assertEquals("$dl/android-v0.0.8-beta/SHA256SUMS.txt", found.sumsUrl)
-        assertEquals("notes android-v0.0.8-beta", found.notes)
+        assertEquals("$dl/v0.0.8-beta/baba-tts-android-v0.0.8-beta.apk", found.apkUrl)
+        assertEquals("$dl/v0.0.8-beta/SHA256SUMS.txt", found.sumsUrl)
+        assertEquals("notes v0.0.8-beta", found.notes)
     }
 
     @Test
     fun skipsReleasesWithoutHashesOrWithForeignUrls() {
         val current = "0.0.6-beta"
-        assertNull(UpdateCheck.newestRelease(json(release("android-v0.0.7-beta", sums = false)), current))
-        assertNull(UpdateCheck.newestRelease(json(release("android-v0.0.7-beta", apk = null)), current))
-        assertNull(UpdateCheck.newestRelease(json(release("android-v0.0.7-beta", apk = "other.apk")), current))
+        assertNull(UpdateCheck.newestRelease(json(release("v0.0.7-beta", sums = false)), current))
+        assertNull(UpdateCheck.newestRelease(json(release("v0.0.7-beta", apk = null)), current))
+        assertNull(UpdateCheck.newestRelease(json(release("v0.0.7-beta", apk = "other.apk")), current))
         assertNull(
             UpdateCheck.newestRelease(
-                json(release("android-v0.0.7-beta", apkUrl = "https://evil.example/baba-tts-android-v0.0.7-beta.apk")),
+                json(release("v0.0.7-beta", apkUrl = "https://evil.example/baba-tts-android-v0.0.7-beta.apk")),
                 current
             )
         )
         assertNull(
             UpdateCheck.newestRelease(
-                json(release("android-v0.0.7-beta", apkUrl = "$dl/android-v0.0.6-beta/baba-tts-android-v0.0.7-beta.apk")),
+                json(release("v0.0.7-beta", apkUrl = "$dl/v0.0.6-beta/baba-tts-android-v0.0.7-beta.apk")),
                 current
             )
         )
-        assertNull(UpdateCheck.newestRelease(json(release("android-v0.0.7-beta", size = 0)), current))
-        assertNull(UpdateCheck.newestRelease(json(release("android-v0.0.6-beta")), current))
+        assertNull(UpdateCheck.newestRelease(json(release("v0.0.7-beta", size = 0)), current))
+        assertNull(UpdateCheck.newestRelease(json(release("v0.0.6-beta")), current))
     }
 
     @Test
     fun nullReleaseNotesBecomeEmpty() {
-        val json = json(release("android-v0.0.7-beta")).replace("\"body\":\"notes android-v0.0.7-beta\"", "\"body\":null")
+        val json = json(release("v0.0.7-beta")).replace("\"body\":\"notes v0.0.7-beta\"", "\"body\":null")
         assertEquals("", UpdateCheck.newestRelease(json, "0.0.6-beta")!!.notes)
     }
 
@@ -165,11 +166,11 @@ class UpdateCheckTest {
             server.enqueue(
                 MockResponse()
                     .setHeader("Link", """<$page2Url>; rel="next"""")
-                    .setBody(json(release("v0.9.0-beta")))
+                    .setBody(json(release("android-v0.9.0-beta")))
             )
             server.enqueue(
                 MockResponse()
-                    .setBody(json(release("android-v0.0.8-beta")))
+                    .setBody(json(release("v0.0.8-beta")))
             )
 
             val found = AppUpdater().findUpdate("0.0.7-beta", page1Url, allowedPrefix)!!

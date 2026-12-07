@@ -1,10 +1,11 @@
-# Gradle / Android Studio
+# Gradle / Android Studio / CMake
 .gradle/
 .kotlin/
 build/
 app/build/
 .idea/
 *.iml
+.vscode/
 .cxx/
 .externalNativeBuild/
 captures/
@@ -18,7 +19,22 @@ local.properties
 *.ap_
 *.jks
 *.keystore
+*.p12
+*.pfx
 
 # Release signing key and passwords: never commit or push (see AGENTS.md)
 keys/
 keystore.properties
+
+# Environment & credentials
+.env
+.env.*
+!.env.example
+client_secret_*.json
+
+# OS & agent tooling
+.DS_Store
+Thumbs.db
+.agents/
+skills-lock.json
+.worktrees/

@@ -15,7 +15,7 @@ plugins {
 }
 
 /**
- * Release signing key. It lives in android/keys/, which git ignores and must never be pushed;
+ * Release signing key. It lives in keys/, which git ignores and must never be pushed;
  * set BABA_TTS_KEYSTORE_PROPERTIES to use another file. Without it, release builds come out
  * unsigned. A relative storeFile is read from the same folder as the properties file.
  */
@@ -33,8 +33,8 @@ android {
         applicationId = "com.babatts.overlay"
         minSdk = 26
         targetSdk = 36
-        versionCode = 12
-        versionName = "0.0.12-beta"
+        versionCode = 13
+        versionName = "0.0.13-beta"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
