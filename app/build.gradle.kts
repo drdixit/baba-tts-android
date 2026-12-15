@@ -155,3 +155,42 @@ androidComponents {
         variant.instrumentation.setAsmFramesComputationMode(FramesComputationMode.COPY_FRAMES)
     }
 }
+
+/**
+ * Fails when res/raw/credits.json and the release dependencies drift apart: every module in
+ * releaseRuntimeClasspath must be credited, and every credited module pattern must still match one.
+ * Patterns: "group:artifact", "group:*", or "prefix.*:*" (any group starting with "prefix.").
+ */
+val verifyCredits by tasks.registering {
+    group = "verification"
+    description = "Checks that res/raw/credits.json covers exactly the release runtime dependencies."
+    val creditsFile = file("src/main/res/raw/credits.json")
+    inputs.file(creditsFile)
+    doLast {
+        val modules = configurations.getByName("releaseRuntimeClasspath").incoming.resolutionResult.allComponents
+            .mapNotNull { it.id as? org.gradle.api.artifacts.component.ModuleComponentIdentifier }
+            .map { "${it.group}:${it.module}" }
+            .toSortedSet()
+        @Suppress("UNCHECKED_CAST")
+        val credits = (groovy.json.JsonSlurper().parse(creditsFile) as Map<String, Any?>)["credits"] as List<Map<String, Any?>>
+        val patterns = credits.flatMap { (it["modules"] as? List<*>).orEmpty().filterIsInstance<String>() }
+        fun matches(pattern: String, module: String): Boolean {
+            val (pg, pa) = pattern.split(":", limit = 2)
+            val (mg, ma) = module.split(":", limit = 2)
+            val groupOk = if (pg.endsWith(".*")) mg.startsWith(pg.dropLast(1)) else mg == pg
+            return groupOk && (pa == "*" || pa == ma)
+        }
+        val uncredited = modules.filter { m -> patterns.none { matches(it, m) } }
+        val stale = patterns.filter { p -> modules.none { matches(p, it) } }
+        if (uncredited.isNotEmpty() || stale.isNotEmpty()) {
+            val message = buildString {
+                if (uncredited.isNotEmpty()) appendLine("Not credited in res/raw/credits.json:\n  " + uncredited.joinToString("\n  "))
+                if (stale.isNotEmpty()) appendLine("Credited but not in the release build:\n  " + stale.joinToString("\n  "))
+            }
+            throw GradleException(message)
+        }
+    }
+}
+
+tasks.named("check") { dependsOn(verifyCredits) }
+tasks.matching { it.name == "preReleaseBuild" }.configureEach { dependsOn(verifyCredits) }
