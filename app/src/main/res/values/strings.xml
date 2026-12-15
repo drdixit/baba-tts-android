@@ -145,6 +145,8 @@
     <string name="theme_dark">Dark</string>
     <string name="app_version">Baba TTS %1$s</string>
     <string name="licences_title">Open-source licences</string>
+    <string name="licences_intro">Baba TTS is built with these open-source and third-party components. Tap one to read its licence.</string>
+    <string name="licences_view_terms">View terms</string>
     <string name="settings_clear_yt_login">Clear YouTube login</string>
     <string name="settings_clear_yt_login_connected">Clear YouTube login (%1$s)</string>
     <string name="update_check">Check for updates</string>
@@ -165,9 +167,6 @@
     <string name="terms_youtube_tos">YouTube Terms of Service</string>
     <string name="terms_google_privacy">Google Privacy Policy</string>
     <string name="terms_google_permissions">Google Account permissions</string>
-    <string name="licences_rnnoise_intro">Strong noise removal uses RNNoise:</string>
-    <string name="licences_mit_intro">Used under the MIT License:</string>
-    <string name="licences_apache_intro">RootEncoder, OkHttp, Okio, AndroidX, Material Components, Kotlin and kotlinx are used under the Apache License 2.0:</string>
     <string name="mic_level_live">Speak normally: the bar should reach about the middle.</string>
     <string name="mic_level_loud">Too loud: held at −3 dB. Lower the mic volume.</string>
     <string name="mic_level_muted">Mic volume is 0%, nobody hears you.</string>

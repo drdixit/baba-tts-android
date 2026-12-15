@@ -4150,21 +4150,7 @@ class MainActivity : AppCompatActivity() {
     private fun showLicences() {
         if (isFinishing || isDestroyed) return
         openDialog?.dismiss()
-        fun read(id: Int) = resources.openRawResource(id).bufferedReader().use { it.readText() }
-        openDialog = MaterialAlertDialogBuilder(this)
-            .setTitle(R.string.licences_title)
-            .setMessage(
-                listOf(
-                    getString(R.string.licences_rnnoise_intro),
-                    read(R.raw.licence_bsd_3_clause_rnnoise),
-                    getString(R.string.licences_apache_intro),
-                    read(R.raw.licence_apache_2_0),
-                    getString(R.string.licences_mit_intro),
-                    read(R.raw.mit_licenses)
-                ).joinToString("\n\n")
-            )
-            .setPositiveButton(android.R.string.ok, null)
-            .show()
+        LicencesDialog.show(this, ::openExternalUrl) { openDialog = it }
     }
 
     private fun updateMicControlsUi() {

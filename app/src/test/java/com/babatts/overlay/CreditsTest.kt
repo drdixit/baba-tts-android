@@ -90,6 +90,14 @@ class CreditsTest {
         }
     }
 
+    @Test
+    fun nightThemeDefinesDialogColours() {
+        val night = File("src/main/res/values-night/colors.xml").readText()
+        assertTrue(night.contains("name=\"baba_text_primary\""))
+        assertTrue(night.contains("name=\"baba_text_muted\""))
+        assertFalse("old combined MIT file should be gone", File("src/main/res/raw/mit_licenses.txt").exists())
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun parseRejectsUnknownShape() {
         Credits.parse("""{"credits":[{"name":"x"}]}""")
