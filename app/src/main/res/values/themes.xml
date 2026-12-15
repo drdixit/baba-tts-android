@@ -107,6 +107,13 @@
         <item name="android:textColor">@color/baba_segmented_text</item>
     </style>
 
+    <!-- Fullscreen preview is always dark, whatever the system theme. -->
+    <style name="Widget.BabaTTS.SegmentedButton.Fullscreen">
+        <item name="strokeColor">@color/baba_fullscreen_segmented_stroke</item>
+        <item name="backgroundTint">@color/baba_fullscreen_segmented_bg</item>
+        <item name="android:textColor">@color/baba_fullscreen_segmented_text</item>
+    </style>
+
     <style name="Widget.BabaTTS.Card" parent="Widget.Material3.CardView.Outlined">
         <item name="cardBackgroundColor">@color/baba_card</item>
         <item name="cardCornerRadius">16dp</item>
@@ -134,7 +141,7 @@
         <item name="labelVisibilityMode">labeled</item>
     </style>
 
-    <color name="baba_fullscreen_preview_bg" tools:ignore="UnusedResources">#FF05080F</color>
+    <color name="baba_fullscreen_preview_bg" tools:ignore="UnusedResources">#FF0A0A0B</color>
     <style name="Theme.BabaTTS.FullscreenPreview" parent="Theme.Material3.Dark.NoActionBar">
         <item name="android:fontFamily">@font/font_baba_ui</item>
         <item name="fontFamily">@font/font_baba_ui</item>

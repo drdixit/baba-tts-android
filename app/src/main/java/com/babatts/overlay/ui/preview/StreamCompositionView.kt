@@ -39,7 +39,7 @@ import kotlin.math.roundToInt
  * Interactive 9:16 / 16:9 stream compositor preview showing exact outgoing framing:
  * 1. Black stream frame & simulated device screen positioned via Fit vs Fill,
  * 2. Active TTS overlay bubble scaled proportionally to the virtual screen,
- * 3. Draggable, rounded, cyan-bordered Camera PiP with live [TextureView] feed or status placeholder.
+ * 3. Draggable, rounded Camera PiP (same cyan border the encoder draws) with live [TextureView] feed or status placeholder.
  */
 class StreamCompositionView @JvmOverloads constructor(
     context: Context,
@@ -105,6 +105,26 @@ class StreamCompositionView @JvmOverloads constructor(
         }
     }
 
+    /**
+     * Stage container that always measures the camera PiP at its real size. With the plain
+     * `LayoutParams(0, 0)` every layout pass collapsed the PiP to 0×0 and back; each resize makes
+     * TextureView reset its SurfaceTexture buffer size, which could leave the camera stream
+     * configured at the wrong aspect (stretched picture).
+     */
+    private inner class StageFrameLayout(context: Context) : FrameLayout(context) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            val pw = pipRect.width.roundToInt()
+            val ph = pipRect.height.roundToInt()
+            if (pipCardBox.visibility != View.GONE && pw > 0 && ph > 0) {
+                pipCardBox.measure(
+                    MeasureSpec.makeMeasureSpec(pw.coerceAtLeast(16), MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(ph.coerceAtLeast(16), MeasureSpec.EXACTLY)
+                )
+            }
+        }
+    }
+
     private val stageFrameBox: FrameLayout
     private val backdropView: StageBackdropView
     private val overlayClipHost: VirtualBubbleHost
@@ -152,7 +172,7 @@ class StreamCompositionView @JvmOverloads constructor(
         clipChildren = false
         clipToPadding = false
 
-        stageFrameBox = FrameLayout(context).apply {
+        stageFrameBox = StageFrameLayout(context).apply {
             clipChildren = true
             clipToPadding = true
             setBackgroundColor(Color.BLACK)
@@ -190,7 +210,7 @@ class StreamCompositionView @JvmOverloads constructor(
         overlayClipHost.addView(bubbleRootView, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
 
         pipCardBox = PipCardFrameLayout(context).apply {
-            setBackgroundColor(0xFF0F172A.toInt())
+            setBackgroundColor(0xFF202327.toInt())
             outlineProvider = object : ViewOutlineProvider() {
                 override fun getOutline(view: View, outline: Outline) {
                     outline.setRoundRect(0, 0, view.width, view.height, pipCornerRadiusPx)
@@ -204,7 +224,7 @@ class StreamCompositionView @JvmOverloads constructor(
         pipPlaceholder = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setBackgroundColor(0xE60F172A.toInt())
+            setBackgroundColor(0xE6202327.toInt())
             val pad = (4f * density).roundToInt()
             setPadding(pad, pad, pad, pad)
         }
@@ -216,7 +236,7 @@ class StreamCompositionView @JvmOverloads constructor(
         pipPlaceholder.addView(pipIcon, LinearLayout.LayoutParams(iconPx, iconPx))
 
         pipPlaceholderLabel = TextView(context).apply {
-            setTextColor(0xFFE2E8F0.toInt())
+            setTextColor(0xFFE5E7EB.toInt())
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
             gravity = Gravity.CENTER
             maxLines = 2
@@ -517,14 +537,18 @@ class StreamCompositionView @JvmOverloads constructor(
         pipCardBox.visibility = if (showCard) View.VISIBLE else View.GONE
         if (!showCard) return
 
-        val showLiveTexture = feedState == PreviewCameraController.LiveFeedState.STREAMING
+        // RESUMING: the TextureView still holds this camera's last frame, so keep it on screen
+        // instead of covering it with "Starting camera…" while the session reopens.
+        val showLiveTexture = feedState == PreviewCameraController.LiveFeedState.STREAMING ||
+            feedState == PreviewCameraController.LiveFeedState.RESUMING
         cameraTextureView.visibility = if (cameraState is PreviewCameraState.Run) View.VISIBLE else View.INVISIBLE
         pipPlaceholder.visibility = if (showLiveTexture) View.GONE else View.VISIBLE
 
         val msgRes = when (cameraState) {
             is PreviewCameraState.Run -> when (feedState) {
                 PreviewCameraController.LiveFeedState.PREEMPTED -> R.string.stream_preview_cam_busy
-                PreviewCameraController.LiveFeedState.CONNECTING -> R.string.stream_preview_cam_connecting
+                PreviewCameraController.LiveFeedState.CONNECTING,
+                PreviewCameraController.LiveFeedState.RESUMING -> R.string.stream_preview_cam_connecting
                 PreviewCameraController.LiveFeedState.STREAMING -> R.string.stream_preview_cam_connecting
                 PreviewCameraController.LiveFeedState.HIDDEN -> R.string.stream_preview_cam_connecting
             }

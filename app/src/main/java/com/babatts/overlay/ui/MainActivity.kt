@@ -141,6 +141,15 @@ class MainActivity : AppCompatActivity() {
         /** Differs after process death, so a start request saved by a dead process is not restored. */
         private val PROCESS_TOKEN: String = java.util.UUID.randomUUID().toString()
 
+        internal enum class OverlayToggleAction { START, STOP, IGNORE }
+
+        /** Shared by the main overlay button and the header pill; a pending start ignores repeat taps. */
+        internal fun overlayToggleAction(running: Boolean, startPending: Boolean): OverlayToggleAction = when {
+            running -> OverlayToggleAction.STOP
+            startPending -> OverlayToggleAction.IGNORE
+            else -> OverlayToggleAction.START
+        }
+
         internal enum class StreamKeyChatState {
             CHAT_OFF,
             DRAFT_PENDING,
@@ -1579,16 +1588,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnToggleOverlay.setOnClickListener {
-            if (!ensureOverlayPermissionForAction()) return@setOnClickListener
-
-            if (FloatingOverlayService.isRunning) {
-                stopOverlayService()
-            } else {
-                syncPendingChannelInputBeforeStart()
-                requestNotificationPermissionIfNeeded()
-                startOverlayService()
-            }
-            updateOverlayServiceStatus()
+            toggleOverlayFromUi()
         }
 
         binding.btnSimGreeting.setOnClickListener {
@@ -1782,8 +1782,12 @@ class MainActivity : AppCompatActivity() {
         }
         val pillLabel = binding.textHeaderStatus.text?.toString().orEmpty()
             .ifBlank { getString(R.string.status_pill_idle) }
-        binding.btnHeaderOverlayStatus.contentDescription =
-            getString(R.string.cd_header_overlay_pill, pillLabel)
+        binding.btnHeaderOverlayStatus.contentDescription = getString(
+            R.string.cd_header_overlay_pill,
+            pillLabel,
+            getString(if (running) R.string.cd_header_overlay_turn_off else R.string.cd_header_overlay_turn_on)
+        )
+        ViewCompat.setStateDescription(binding.btnHeaderOverlayStatus, pillLabel)
         if (::streamPreview.isInitialized) streamPreview.refresh()
     }
 
@@ -2247,6 +2251,20 @@ class MainActivity : AppCompatActivity() {
         }, 300)
     }
 
+    private fun toggleOverlayFromUi() {
+        if (!ensureOverlayPermissionForAction()) return
+        when (overlayToggleAction(FloatingOverlayService.isRunning, overlayStartPending)) {
+            OverlayToggleAction.STOP -> stopOverlayService()
+            OverlayToggleAction.START -> {
+                syncPendingChannelInputBeforeStart()
+                requestNotificationPermissionIfNeeded()
+                startOverlayService()
+            }
+            OverlayToggleAction.IGNORE -> return
+        }
+        updateOverlayServiceStatus()
+    }
+
     private fun stopOverlayService() {
         val intent = Intent(this, FloatingOverlayService::class.java).apply {
             action = FloatingOverlayService.ACTION_STOP
@@ -2461,7 +2479,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupCaptureCardListeners() {
         binding.btnHeaderOverlayStatus.setOnClickListener {
-            selectTab(TAB_OVERLAY)
+            toggleOverlayFromUi()
         }
 
         binding.btnHeaderCaptureStatus.setOnClickListener {
@@ -4643,12 +4661,10 @@ class MainActivity : AppCompatActivity() {
         return StreamPreviewController(
             activity = this,
             cardBinding = binding.streamPreviewCard,
-            scrollContainer = binding.scrollTabLive,
             overlayPrefs = prefs,
             host = object : StreamPreviewController.Host {
                 override fun buildPreviewInputs(
                     inlineCollapsed: Boolean,
-                    inlineVisibleEnough: Boolean,
                     fullscreenOpen: Boolean,
                     bubbleShowMessage: Boolean,
                     micLevel: Float
@@ -4706,7 +4722,6 @@ class MainActivity : AppCompatActivity() {
                         lifecycleStarted = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
                         tabGoLiveActive = activeTabIndex == TAB_GO_LIVE,
                         inlineCollapsed = inlineCollapsed,
-                        inlineVisibleEnough = inlineVisibleEnough,
                         fullscreenOpen = fullscreenOpen,
                         cameraUiEnabled = ScreenCaptureManager.isSupportedApi() &&
                             cameraHasHardware &&

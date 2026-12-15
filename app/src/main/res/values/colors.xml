@@ -42,7 +42,6 @@
     <color name="baba_outline_input">#6B87A2</color>
 
     <!-- Always-dark preview stages, same in both themes -->
-    <color name="baba_stage_line">#8DD6FA</color>
 
     <!-- High-Contrast Ink Typography -->
     <color name="baba_text_primary">#0B1320</color>

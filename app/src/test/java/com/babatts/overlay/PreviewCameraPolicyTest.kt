@@ -9,10 +9,12 @@ import com.babatts.overlay.capture.CaptureQuality
 import com.babatts.overlay.capture.CaptureState
 import com.babatts.overlay.capture.CaptureStatus
 import com.babatts.overlay.capture.FrameFit
+import com.babatts.overlay.ui.preview.PreviewCameraController.LiveFeedState
 import com.babatts.overlay.ui.preview.PreviewCameraKey
 import com.babatts.overlay.ui.preview.PreviewCameraPolicy
 import com.babatts.overlay.ui.preview.PreviewCameraSessionReconciler
 import com.babatts.overlay.ui.preview.PreviewCameraState
+import com.babatts.overlay.ui.preview.PreviewLastFrameTracker
 import com.babatts.overlay.ui.preview.PreviewInputs
 import com.babatts.overlay.ui.preview.PreviewSurfaceTarget
 import org.junit.Assert.assertEquals
@@ -34,7 +36,6 @@ class PreviewCameraPolicyTest {
         lifecycleStarted: Boolean = true,
         tabGoLiveActive: Boolean = true,
         inlineCollapsed: Boolean = false,
-        inlineVisibleEnough: Boolean = true,
         fullscreenOpen: Boolean = false,
         facing: CameraFacing = CameraFacing.FRONT
     ) = PreviewInputs(
@@ -71,7 +72,6 @@ class PreviewCameraPolicyTest {
         lifecycleStarted = lifecycleStarted,
         tabGoLiveActive = tabGoLiveActive,
         inlineCollapsed = inlineCollapsed,
-        inlineVisibleEnough = inlineVisibleEnough,
         fullscreenOpen = fullscreenOpen,
         cameraUiEnabled = true,
         fitUiEnabled = true
@@ -118,14 +118,23 @@ class PreviewCameraPolicyTest {
     }
 
     @Test
+    fun inlineRunsOnGoLiveTabRegardlessOfScrollPosition() {
+        val onTab = baseInputs(tabGoLiveActive = true, inlineCollapsed = false, fullscreenOpen = false)
+        assertEquals(PreviewCameraState.Run(CameraFacing.FRONT), PreviewCameraPolicy.decide(onTab))
+        assertEquals(PreviewCameraState.Paused, PreviewCameraPolicy.decide(onTab.copy(lifecycleStarted = false)))
+        assertEquals(PreviewCameraState.Paused, PreviewCameraPolicy.decide(onTab.copy(tabGoLiveActive = false)))
+        assertEquals(PreviewCameraState.Paused, PreviewCameraPolicy.decide(onTab.copy(inlineCollapsed = true)))
+        assertEquals(PreviewCameraState.CaptureLaunching, PreviewCameraPolicy.decide(onTab.copy(captureLaunchInFlight = true)))
+    }
+
+    @Test
     fun fullscreenRunsWhenTabOrInlineVisibilityWouldPause() {
-        val inlinePaused = baseInputs(tabGoLiveActive = false, inlineCollapsed = true, inlineVisibleEnough = false, fullscreenOpen = false)
+        val inlinePaused = baseInputs(tabGoLiveActive = false, inlineCollapsed = true, fullscreenOpen = false)
         assertEquals(PreviewCameraState.Paused, PreviewCameraPolicy.decide(inlinePaused))
 
         val fullscreenRunning = baseInputs(
             tabGoLiveActive = false,
             inlineCollapsed = true,
-            inlineVisibleEnough = false,
             fullscreenOpen = true,
             facing = CameraFacing.BACK
         )
@@ -265,5 +274,70 @@ class PreviewCameraPolicyTest {
         assertEquals(1, openCount)
         assertNull(reconciler.pendingDesiredKey)
         assertEquals(PreviewCameraSessionReconciler.Phase.IDLE, reconciler.phase)
+    }
+
+    @Test
+    fun feedStateKeepsLastFrameOnlyForSameCameraAndSurface() {
+        val run = PreviewCameraState.Run(CameraFacing.FRONT)
+        val key = PreviewCameraKey(CameraFacing.FRONT, PreviewSurfaceTarget.INLINE)
+        fun feed(
+            policyState: PreviewCameraState = run,
+            activeKey: PreviewCameraKey? = key,
+            sessionOpen: Boolean = false,
+            hasFirstFrame: Boolean = false,
+            blockedByError: Boolean = false,
+            lastFramedKey: PreviewCameraKey? = null
+        ) = PreviewCameraPolicy.feedState(
+            policyState = policyState,
+            target = PreviewSurfaceTarget.INLINE,
+            activeKey = activeKey,
+            sessionOpen = sessionOpen,
+            hasFirstFrame = hasFirstFrame,
+            blockedByError = blockedByError,
+            lastFramedKey = lastFramedKey
+        )
+
+        assertEquals(LiveFeedState.HIDDEN, feed(policyState = PreviewCameraState.Paused, lastFramedKey = key))
+        assertEquals(LiveFeedState.PREEMPTED, feed(blockedByError = true, lastFramedKey = key))
+        assertEquals(LiveFeedState.STREAMING, feed(sessionOpen = true, hasFirstFrame = true))
+        assertEquals(LiveFeedState.RESUMING, feed(lastFramedKey = key))
+        assertEquals(LiveFeedState.RESUMING, feed(sessionOpen = true, lastFramedKey = key))
+        assertEquals(
+            LiveFeedState.CONNECTING,
+            feed(lastFramedKey = PreviewCameraKey(CameraFacing.BACK, PreviewSurfaceTarget.INLINE))
+        )
+        assertEquals(
+            LiveFeedState.CONNECTING,
+            feed(lastFramedKey = PreviewCameraKey(CameraFacing.FRONT, PreviewSurfaceTarget.FULLSCREEN))
+        )
+        assertEquals(LiveFeedState.CONNECTING, feed(lastFramedKey = null))
+    }
+
+    @Test
+    fun closingFullscreenKeepsInlineLastFrameForResume() {
+        val inline = PreviewCameraKey(CameraFacing.FRONT, PreviewSurfaceTarget.INLINE)
+        val full = PreviewCameraKey(CameraFacing.FRONT, PreviewSurfaceTarget.FULLSCREEN)
+        val tracker = PreviewLastFrameTracker()
+        tracker.onFirstFrame(inline)
+        tracker.onFirstFrame(full)
+        tracker.onSurfaceDestroyed(PreviewSurfaceTarget.FULLSCREEN)
+
+        assertEquals(inline, tracker.lastFramedKey(PreviewSurfaceTarget.INLINE))
+        assertNull(tracker.lastFramedKey(PreviewSurfaceTarget.FULLSCREEN))
+        assertEquals(
+            LiveFeedState.RESUMING,
+            PreviewCameraPolicy.feedState(
+                policyState = PreviewCameraState.Run(CameraFacing.FRONT),
+                target = PreviewSurfaceTarget.INLINE,
+                activeKey = null,
+                sessionOpen = false,
+                hasFirstFrame = false,
+                blockedByError = false,
+                lastFramedKey = tracker.lastFramedKey(PreviewSurfaceTarget.INLINE)
+            )
+        )
+
+        tracker.onSurfaceDestroyed(PreviewSurfaceTarget.INLINE)
+        assertNull(tracker.lastFramedKey(PreviewSurfaceTarget.INLINE))
     }
 }

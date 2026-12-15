@@ -28,6 +28,8 @@ class PreviewCameraController(
     enum class LiveFeedState {
         HIDDEN,
         CONNECTING,
+        /** Session (re)opening on a surface that still holds the same camera's last frame. */
+        RESUMING,
         STREAMING,
         PREEMPTED
     }
@@ -47,6 +49,7 @@ class PreviewCameraController(
     private var bufferHeight: Int = 480
     private var sensorOrientation: Int = 270
     private var hasFirstFrame: Boolean = false
+    private val lastFrames = PreviewLastFrameTracker()
 
     private val sessionSurfaces = IdentityHashMap<PipCameraSession, SurfaceTexture>()
     private var closingSurface: SurfaceTexture? = null
@@ -201,17 +204,16 @@ class PreviewCameraController(
     }
 
     fun feedStateFor(target: PreviewSurfaceTarget, policyState: PreviewCameraState): LiveFeedState {
-        if (policyState !is PreviewCameraState.Run) return LiveFeedState.HIDDEN
-        val key = PreviewCameraKey(policyState.facing, target)
-        if (reconciler.isBlockedByError(key)) return LiveFeedState.PREEMPTED
-        return if (reconciler.activeKey == key &&
-            reconciler.phase == PreviewCameraSessionReconciler.Phase.OPEN &&
-            hasFirstFrame
-        ) {
-            LiveFeedState.STREAMING
-        } else {
-            LiveFeedState.CONNECTING
-        }
+        val key = (policyState as? PreviewCameraState.Run)?.let { PreviewCameraKey(it.facing, target) }
+        return PreviewCameraPolicy.feedState(
+            policyState = policyState,
+            target = target,
+            activeKey = reconciler.activeKey,
+            sessionOpen = reconciler.phase == PreviewCameraSessionReconciler.Phase.OPEN,
+            hasFirstFrame = hasFirstFrame,
+            blockedByError = key != null && reconciler.isBlockedByError(key),
+            lastFramedKey = lastFrames.lastFramedKey(target)
+        )
     }
 
     /** Hard gate called right before launching ScreenCaptureService so preview never races capture HAL. */
@@ -287,12 +289,20 @@ class PreviewCameraController(
             }
 
             override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
+                // TextureView.onSizeChanged just reset the buffer size to the view size. If a session
+                // owns this surface (possibly still configuring), put the camera's size back so the
+                // stream isn't configured at the PiP's aspect, which shows up as a stretched image.
+                val owner = reconciler.activeSession?.takeIf { sessionSurfaces[it] === surface }
+                if (owner != null && owner.requestedBufferWidth > 0 && owner.requestedBufferHeight > 0) {
+                    surface.setDefaultBufferSize(owner.requestedBufferWidth, owner.requestedBufferHeight)
+                }
                 if (reconciler.activeKey?.target == target) {
                     applyActiveTransform()
                 }
             }
 
             override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+                lastFrames.onSurfaceDestroyed(target)
                 val activeOwned = reconciler.activeSession?.let { sessionSurfaces[it] === surface } == true
                 val closingOwned = closingSurface === surface
                 if (activeOwned || closingOwned) {
@@ -316,6 +326,7 @@ class PreviewCameraController(
                 val activeSession = reconciler.activeSession ?: return
                 if (sessionSurfaces[activeSession] === surface && !hasFirstFrame) {
                     hasFirstFrame = true
+                    reconciler.activeKey?.let { lastFrames.onFirstFrame(it) }
                     applyActiveTransform()
                     onVisualStateChanged()
                 }

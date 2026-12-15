@@ -151,6 +151,20 @@ class PipCameraSession(
     private var captureSession: CameraCaptureSession? = null
 
     private var targetSurface: Surface? = null
+    private var targetSurfaceTexture: SurfaceTexture? = null
+
+    /**
+     * Buffer size this session asked its SurfaceTexture for. A [android.view.TextureView] resets the
+     * default buffer size to its own view size whenever it is resized; owners re-assert this value
+     * so the camera stream is never configured at the view's (wrong-aspect) size.
+     */
+    @Volatile
+    var requestedBufferWidth: Int = 0
+        private set
+
+    @Volatile
+    var requestedBufferHeight: Int = 0
+        private set
     private var closeFinished = false
     private var onClosedCallback: (() -> Unit)? = null
 
@@ -218,9 +232,12 @@ class PipCameraSession(
         }
 
         try {
+            requestedBufferWidth = foundSpec.size.width
+            requestedBufferHeight = foundSpec.size.height
             surfaceTexture.setDefaultBufferSize(foundSpec.size.width, foundSpec.size.height)
             val surf = Surface(surfaceTexture)
             targetSurface = surf
+            targetSurfaceTexture = surfaceTexture
 
             val mgr = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
             if (mgr == null) {
@@ -327,6 +344,9 @@ class PipCameraSession(
         }
 
         try {
+            // A TextureView can reset the buffer size to its view size between start() and here
+            // (resize, or its layer being rebuilt); configure the stream at the camera's size.
+            targetSurfaceTexture?.setDefaultBufferSize(activeSpec.size.width, activeSpec.size.height)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 val executor = Executor { command -> handler.post(command) }
                 val config = SessionConfiguration(
@@ -449,6 +469,7 @@ class PipCameraSession(
         } catch (_: Exception) {
         }
         targetSurface = null
+        targetSurfaceTexture = null
         closeLatch.countDown()
         synchronized(hardwareLock) {
             if (pendingCloseLatch === closeLatch) {

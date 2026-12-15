@@ -1,7 +1,7 @@
 package com.babatts.overlay
 
+import com.babatts.overlay.capture.CameraFacing
 import com.babatts.overlay.capture.CameraPipSize
-import com.babatts.overlay.capture.CaptureBitrate
 import com.babatts.overlay.capture.CaptureConfig
 import com.babatts.overlay.capture.CaptureMode
 import com.babatts.overlay.capture.CaptureOrientation
@@ -9,6 +9,9 @@ import com.babatts.overlay.capture.CaptureQuality
 import com.babatts.overlay.capture.CaptureState
 import com.babatts.overlay.capture.FrameFit
 import com.babatts.overlay.ui.preview.CompositionMath
+import com.babatts.overlay.ui.preview.PreviewCameraController.LiveFeedState
+import com.babatts.overlay.ui.preview.PreviewStatusTag
+import com.babatts.overlay.ui.preview.PreviewWarning
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -233,31 +236,38 @@ class CompositionMathTest {
     }
 
     @Test
-    fun formatPreviewSummaryReflectsIdleAndLiveStates() {
-        val idle = CompositionMath.formatPreviewSummary(
-            orientation = CaptureOrientation.VERTICAL,
-            quality = CaptureQuality.Q720P30,
-            bitrate = CaptureBitrate.AUTO,
-            fit = FrameFit.FIT,
-            overlayVisible = true,
-            cameraEnabled = false,
-            micEnabled = false,
-            mode = CaptureMode.LIVE,
-            statusState = CaptureState.IDLE
-        )
-        assertEquals("9:16 720p · Fit · Overlay on · Cam off", idle)
+    fun previewStatusTagMapsEveryCaptureState() {
+        assertEquals(PreviewStatusTag.NOT_LIVE, CompositionMath.previewStatusTag(CaptureState.IDLE, CaptureMode.LIVE))
+        assertEquals(PreviewStatusTag.NOT_LIVE, CompositionMath.previewStatusTag(CaptureState.ERROR, CaptureMode.LIVE))
+        assertEquals(PreviewStatusTag.STARTING, CompositionMath.previewStatusTag(CaptureState.PREPARING, CaptureMode.LIVE))
+        assertEquals(PreviewStatusTag.LIVE, CompositionMath.previewStatusTag(CaptureState.LIVE, CaptureMode.LIVE))
+        assertEquals(PreviewStatusTag.LIVE_REC, CompositionMath.previewStatusTag(CaptureState.LIVE, CaptureMode.BOTH))
+        assertEquals(PreviewStatusTag.REC, CompositionMath.previewStatusTag(CaptureState.RECORDING, CaptureMode.LIVE))
+        assertEquals(PreviewStatusTag.RECONNECTING, CompositionMath.previewStatusTag(CaptureState.RECONNECTING, CaptureMode.LIVE))
+    }
 
-        val live = CompositionMath.formatPreviewSummary(
-            orientation = CaptureOrientation.HORIZONTAL,
-            quality = CaptureQuality.Q1080P30,
-            bitrate = CaptureBitrate.MBPS_5,
-            fit = FrameFit.FILL,
-            overlayVisible = true,
-            cameraEnabled = true,
-            micEnabled = true,
-            mode = CaptureMode.BOTH,
-            statusState = CaptureState.LIVE
+    @Test
+    fun previewInfoLineShowsAspectQualityCameraAndMic() {
+        assertEquals(
+            "9:16 · 720p · Front cam · Mic on",
+            CompositionMath.formatPreviewInfoLine(CaptureOrientation.VERTICAL, CaptureQuality.Q720P30, true, CameraFacing.FRONT, true, 80)
         )
-        assertTrue(live.startsWith("LIVE + REC · 16:9 1080p · Fill · Cam on · Mic on"))
+        assertEquals(
+            "16:9 · 1080p · Back cam · Mic muted",
+            CompositionMath.formatPreviewInfoLine(CaptureOrientation.HORIZONTAL, CaptureQuality.Q1080P30, true, CameraFacing.BACK, true, 0)
+        )
+        assertEquals(
+            "9:16 · 720p · Cam off · Mic off",
+            CompositionMath.formatPreviewInfoLine(CaptureOrientation.VERTICAL, CaptureQuality.Q720P30, false, CameraFacing.FRONT, false, 80)
+        )
+    }
+
+    @Test
+    fun previewWarningOnlyWhenSomethingIsWrong() {
+        assertEquals(PreviewWarning.BUBBLE_CROPPED, CompositionMath.previewWarning(true, 0.90f, LiveFeedState.STREAMING))
+        assertEquals(PreviewWarning.NONE, CompositionMath.previewWarning(false, 0.10f, LiveFeedState.STREAMING))
+        assertEquals(PreviewWarning.CAMERA_BUSY, CompositionMath.previewWarning(true, 1f, LiveFeedState.PREEMPTED))
+        assertEquals(PreviewWarning.NONE, CompositionMath.previewWarning(true, 0.96f, LiveFeedState.STREAMING))
+        assertEquals(PreviewWarning.BUBBLE_CROPPED, CompositionMath.previewWarning(true, 0.5f, LiveFeedState.PREEMPTED))
     }
 }

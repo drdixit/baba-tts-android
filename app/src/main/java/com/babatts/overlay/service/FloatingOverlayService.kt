@@ -6,8 +6,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
@@ -35,6 +37,7 @@ import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import com.babatts.overlay.R
 import com.babatts.overlay.capture.TtsSpeakingState
@@ -118,6 +121,8 @@ class FloatingOverlayService : Service(), BabaSpeechEngine.SpeechEventListener {
         const val ACTION_BAN = "com.babatts.overlay.BAN"
         const val ACTION_MUTE = "com.babatts.overlay.MUTE"
         const val ACTION_UPDATE_CONFIG = "com.babatts.overlay.UPDATE_CONFIG"
+        /** Sent by the notification's delete intent when the user swipes it away. */
+        const val ACTION_REPOST_NOTIFICATION = "com.babatts.overlay.REPOST_NOTIFICATION"
         const val ACTION_YOUTUBE_STATUS_CHANGED = "com.babatts.overlay.YOUTUBE_STATUS_CHANGED"
 
         const val EXTRA_AUTHOR = "extra_author"
@@ -462,6 +467,24 @@ class FloatingOverlayService : Service(), BabaSpeechEngine.SpeechEventListener {
         }
     }
 
+    /**
+     * Android 14+ lets users swipe away even ongoing foreground-service notifications, which hid the
+     * only Stop control. The notification's delete intent is delivered here and we post it again.
+     * This is a runtime-registered receiver (not the service itself) so a stray delete broadcast can
+     * never re-create an overlay the user already stopped.
+     */
+    private var repostReceiverRegistered = false
+    private val repostReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != ACTION_REPOST_NOTIFICATION || !isRunning) return
+            try {
+                startForegroundWithNotification()
+            } catch (e: Exception) {
+                Log.w(TAG, "Unable to re-post overlay notification", e)
+            }
+        }
+    }
+
     private var touchSlop: Int = 0
     private var minFlingVelocity: Float = 0f
 
@@ -532,6 +555,13 @@ class FloatingOverlayService : Service(), BabaSpeechEngine.SpeechEventListener {
         })
 
         isRunning = true
+        ContextCompat.registerReceiver(
+            this,
+            repostReceiver,
+            IntentFilter(ACTION_REPOST_NOTIFICATION),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        repostReceiverRegistered = true
         LiveChatSession.onChanged = { configureYouTubeFromPrefs() }
         applyTypography(currentFontSize, currentFontStyle, requestLayout = false)
         transitionToIdle()
@@ -1609,11 +1639,15 @@ class FloatingOverlayService : Service(), BabaSpeechEngine.SpeechEventListener {
         val stopIntent = Intent(this, FloatingOverlayService::class.java).apply { action = ACTION_STOP }
         val pendingStop = PendingIntent.getService(this, 3, stopIntent, PendingIntent.FLAG_IMMUTABLE)
 
+        val repostIntent = Intent(ACTION_REPOST_NOTIFICATION).setPackage(packageName)
+        val pendingRepost = PendingIntent.getBroadcast(this, 4, repostIntent, PendingIntent.FLAG_IMMUTABLE)
+
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.baba_mascot)
             .setContentTitle("Baba TTS overlay")
             .setContentText("TTS overlay is active")
             .setContentIntent(pendingMain)
+            .setDeleteIntent(pendingRepost)
             .setOngoing(true)
             .addAction(R.drawable.baba_mascot, "Skip", pendingSkip)
             .addAction(R.drawable.baba_mascot, "Mute", pendingMute)
@@ -1634,6 +1668,13 @@ class FloatingOverlayService : Service(), BabaSpeechEngine.SpeechEventListener {
 
     override fun onDestroy() {
         super.onDestroy()
+        if (repostReceiverRegistered) {
+            repostReceiverRegistered = false
+            try {
+                unregisterReceiver(repostReceiver)
+            } catch (_: IllegalArgumentException) {
+            }
+        }
         LiveChatSession.onChanged = null
         TtsSpeakingState.setSpeaking(false)
         isRunning = false

@@ -44,7 +44,6 @@ data class PreviewInputs(
     val lifecycleStarted: Boolean,
     val tabGoLiveActive: Boolean,
     val inlineCollapsed: Boolean,
-    val inlineVisibleEnough: Boolean,
     val fullscreenOpen: Boolean,
     val cameraUiEnabled: Boolean,
     val fitUiEnabled: Boolean

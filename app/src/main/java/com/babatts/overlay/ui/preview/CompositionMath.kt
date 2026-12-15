@@ -1,7 +1,7 @@
 package com.babatts.overlay.ui.preview
 
 import com.babatts.overlay.capture.CameraPipSize
-import com.babatts.overlay.capture.CaptureBitrate
+import com.babatts.overlay.capture.CameraFacing
 import com.babatts.overlay.capture.CaptureConfig
 import com.babatts.overlay.capture.CaptureMode
 import com.babatts.overlay.capture.CaptureOrientation
@@ -341,35 +341,49 @@ object CompositionMath {
         }
     }
 
-    fun formatPreviewSummary(
+    fun previewStatusTag(state: CaptureState, mode: CaptureMode): PreviewStatusTag = when (state) {
+        CaptureState.IDLE, CaptureState.ERROR -> PreviewStatusTag.NOT_LIVE
+        CaptureState.PREPARING -> PreviewStatusTag.STARTING
+        CaptureState.LIVE -> if (mode.includesRecording) PreviewStatusTag.LIVE_REC else PreviewStatusTag.LIVE
+        CaptureState.RECORDING -> PreviewStatusTag.REC
+        CaptureState.RECONNECTING -> PreviewStatusTag.RECONNECTING
+    }
+
+    /** One quiet line under the preview, e.g. `9:16 · 720p · Front cam · Mic on`. */
+    fun formatPreviewInfoLine(
         orientation: CaptureOrientation,
         quality: CaptureQuality,
-        bitrate: CaptureBitrate,
-        fit: FrameFit,
-        overlayVisible: Boolean,
-        cameraEnabled: Boolean,
+        cameraShown: Boolean,
+        facing: CameraFacing,
         micEnabled: Boolean,
-        mode: CaptureMode,
-        statusState: CaptureState
+        micVolumePercent: Int
     ): String {
         val aspect = if (orientation.isVertical) "9:16" else "16:9"
-        val fitLabel = if (fit == FrameFit.FILL) "Fill" else "Fit"
-        val camLabel = if (cameraEnabled) "Cam on" else "Cam off"
-        val overlayLabel = if (overlayVisible) "Overlay on" else "Overlay off"
-        val prefix = when (statusState) {
-            CaptureState.LIVE -> if (mode.includesRecording) "LIVE + REC" else "LIVE"
-            CaptureState.RECORDING -> "REC"
-            CaptureState.PREPARING -> "Starting"
-            CaptureState.RECONNECTING -> "Reconnecting"
-            CaptureState.IDLE, CaptureState.ERROR -> "$aspect ${quality.shortName}"
+        val cam = when {
+            !cameraShown -> "Cam off"
+            facing == CameraFacing.BACK -> "Back cam"
+            else -> "Front cam"
         }
-        val tail = if (statusState.isActive) {
-            val kbpsOrM = CaptureConfig.formatBitrateBadge(bitrate, quality)
-            listOf("$aspect ${quality.shortName}", fitLabel, camLabel, if (micEnabled) "Mic on" else "Mic off", kbpsOrM)
-                .joinToString(" · ")
-        } else {
-            listOf(fitLabel, overlayLabel, camLabel).joinToString(" · ")
+        val mic = when {
+            !micEnabled -> "Mic off"
+            micVolumePercent == 0 -> "Mic muted"
+            else -> "Mic on"
         }
-        return "$prefix · $tail"
+        return listOf(aspect, quality.shortName, cam, mic).joinToString(" · ")
+    }
+
+    /** The single amber line under the preview; [PreviewWarning.NONE] hides it. */
+    fun previewWarning(
+        overlayVisible: Boolean,
+        bubbleVisibleFraction: Float,
+        feedState: PreviewCameraController.LiveFeedState
+    ): PreviewWarning = when {
+        overlayVisible && bubbleVisibleFraction < 0.96f -> PreviewWarning.BUBBLE_CROPPED
+        feedState == PreviewCameraController.LiveFeedState.PREEMPTED -> PreviewWarning.CAMERA_BUSY
+        else -> PreviewWarning.NONE
     }
 }
+
+enum class PreviewStatusTag { NOT_LIVE, STARTING, LIVE, LIVE_REC, REC, RECONNECTING }
+
+enum class PreviewWarning { NONE, BUBBLE_CROPPED, CAMERA_BUSY }

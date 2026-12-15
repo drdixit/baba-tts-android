@@ -1,7 +1,9 @@
 package com.babatts.overlay.ui.preview
 
 import android.content.Context
+import android.content.res.ColorStateList
 import android.os.Bundle
+import android.view.View
 import android.view.Window
 import android.view.WindowManager
 import android.widget.LinearLayout
@@ -14,11 +16,10 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.babatts.overlay.R
 import com.babatts.overlay.capture.FrameFit
 import com.babatts.overlay.databinding.DialogStreamPreviewFullscreenBinding
-import com.babatts.overlay.ui.DualKawaseGlassDrawable
 import kotlin.math.roundToInt
 
 /**
- * Full-bleed dark studio preview dialog reusing the active [MainActivity] state and exclusively
+ * Full-bleed dark preview dialog reusing the active [MainActivity] state and exclusively
  * borrowing the preview Camera2 session while open.
  */
 class StreamPreviewFullscreenDialog(
@@ -119,9 +120,8 @@ class StreamPreviewFullscreenDialog(
         inputs: PreviewInputs,
         cameraState: PreviewCameraState,
         feedState: PreviewCameraController.LiveFeedState,
-        stateBadgeText: String,
-        specText: String,
-        hintText: String
+        statusTag: PreviewStatusTag,
+        infoLine: String
     ) {
         if (!::binding.isInitialized) return
         if (lastVertical != inputs.orientation.isVertical) {
@@ -140,17 +140,36 @@ class StreamPreviewFullscreenDialog(
             R.string.cd_stream_preview_stage,
             if (inputs.orientation.isVertical) "9:16" else "16:9"
         )
-        binding.fullscreenBadgeState.text = stateBadgeText
-        binding.fullscreenBadgeSpec.text = specText
-        binding.fullscreenHintText.text = hintText
-
-        binding.btnFullscreenBubbleMode.setText(
-            if (inputs.bubbleShowMessage) R.string.stream_preview_mode_idle
-            else R.string.stream_preview_mode_message
+        binding.fullscreenStatusTag.text = context.getString(StreamPreviewController.statusTagLabel(statusTag))
+        binding.fullscreenStatusTag.backgroundTintList = ColorStateList.valueOf(
+            when (statusTag) {
+                PreviewStatusTag.LIVE, PreviewStatusTag.LIVE_REC -> 0xFFDC2626.toInt()
+                PreviewStatusTag.REC -> 0xFF059669.toInt()
+                PreviewStatusTag.NOT_LIVE,
+                PreviewStatusTag.STARTING,
+                PreviewStatusTag.RECONNECTING -> 0x33FFFFFF
+            }
         )
-        val themes = DualKawaseGlassDrawable.CHAT_THEMES
-        val theme = themes[((inputs.bubbleThemeIndex % themes.size) + themes.size) % themes.size]
-        binding.btnFullscreenTheme.text = context.getString(R.string.stream_preview_theme_chip, theme.name)
+        binding.fullscreenInfoLine.text = infoLine
+        // Computed after the stage bind above re-placed the bubble, so a Fit -> Fill pick sees the
+        // new crop fraction instead of the previous one.
+        val warning = CompositionMath.previewWarning(
+            inputs.overlayVisibleInPreview,
+            binding.fullscreenStreamView.lastOverlayVisibleFraction(),
+            feedState
+        )
+        val warningRes = StreamPreviewController.warningLabel(warning)
+        if (warningRes == null) {
+            binding.fullscreenWarningText.visibility = View.GONE
+        } else {
+            binding.fullscreenWarningText.setText(warningRes)
+            binding.fullscreenWarningText.visibility = View.VISIBLE
+        }
+
+        binding.btnFullscreenBubbleMode.setText(StreamPreviewController.bubbleModeLabel(inputs))
+        val theme = StreamPreviewController.currentTheme(inputs)
+        binding.btnFullscreenTheme.text = theme.name
+        binding.btnFullscreenTheme.iconTint = ColorStateList.valueOf(theme.orbPrimary or 0xFF000000.toInt())
 
         isUpdatingControls = true
         binding.fullscreenToggleFit.check(

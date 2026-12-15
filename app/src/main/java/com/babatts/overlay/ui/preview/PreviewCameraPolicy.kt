@@ -37,9 +37,36 @@ object PreviewCameraPolicy {
         if (inputs.captureLaunchInFlight) return PreviewCameraState.CaptureLaunching
         if (!inputs.cameraPermission) return PreviewCameraState.NeedsPermission
         val visibleTarget = inputs.fullscreenOpen ||
-            (inputs.tabGoLiveActive && !inputs.inlineCollapsed && inputs.inlineVisibleEnough)
+            (inputs.tabGoLiveActive && !inputs.inlineCollapsed)
         if (!inputs.lifecycleStarted || !visibleTarget) return PreviewCameraState.Paused
         return PreviewCameraState.Run(inputs.facing)
+    }
+
+    /**
+     * What the PiP should show for [target]. While a session (re)opens, [RESUMING] keeps the last
+     * frame on screen, but only when that frame came from the same camera on the same surface;
+     * otherwise a stale frame from the other lens would flash up, so it falls back to [CONNECTING].
+     */
+    fun feedState(
+        policyState: PreviewCameraState,
+        target: PreviewSurfaceTarget,
+        activeKey: PreviewCameraKey?,
+        sessionOpen: Boolean,
+        hasFirstFrame: Boolean,
+        blockedByError: Boolean,
+        lastFramedKey: PreviewCameraKey?
+    ): PreviewCameraController.LiveFeedState {
+        if (policyState !is PreviewCameraState.Run) return PreviewCameraController.LiveFeedState.HIDDEN
+        if (blockedByError) return PreviewCameraController.LiveFeedState.PREEMPTED
+        val key = PreviewCameraKey(policyState.facing, target)
+        if (activeKey == key && sessionOpen && hasFirstFrame) {
+            return PreviewCameraController.LiveFeedState.STREAMING
+        }
+        return if (lastFramedKey == key) {
+            PreviewCameraController.LiveFeedState.RESUMING
+        } else {
+            PreviewCameraController.LiveFeedState.CONNECTING
+        }
     }
 
     fun desiredKey(
@@ -51,6 +78,25 @@ object PreviewCameraPolicy {
         val runState = state as? PreviewCameraState.Run ?: return null
         return PreviewCameraKey(facing = runState.facing, target = target)
     }
+}
+
+/**
+ * Remembers, per surface, which camera last drew a frame there, so a surface that still holds its
+ * own last frame can show it while the camera reopens. Kept per target: opening and closing the
+ * fullscreen view must not forget the inline card's frame.
+ */
+class PreviewLastFrameTracker {
+    private val keys = java.util.EnumMap<PreviewSurfaceTarget, PreviewCameraKey>(PreviewSurfaceTarget::class.java)
+
+    fun onFirstFrame(key: PreviewCameraKey) {
+        keys[key.target] = key
+    }
+
+    fun onSurfaceDestroyed(target: PreviewSurfaceTarget) {
+        keys.remove(target)
+    }
+
+    fun lastFramedKey(target: PreviewSurfaceTarget): PreviewCameraKey? = keys[target]
 }
 
 /**
