@@ -1,0 +1,233 @@
+{
+  "credits": [
+    {
+      "name": "AndroidX",
+      "copyright": "Copyright (C) The Android Open Source Project",
+      "licence": "apache_2_0",
+      "url": "https://github.com/androidx/androidx",
+      "modules": [
+        "androidx.*:*"
+      ]
+    },
+    {
+      "name": "Material Components for Android",
+      "copyright": "Copyright (C) The Android Open Source Project",
+      "licence": "apache_2_0",
+      "url": "https://github.com/material-components/material-components-android",
+      "modules": [
+        "com.google.android.material:*"
+      ]
+    },
+    {
+      "name": "Material Icons",
+      "copyright": "Google (Material Design Icons)",
+      "licence": "apache_2_0",
+      "url": "https://github.com/google/material-design-icons",
+      "modules": []
+    },
+    {
+      "name": "Kotlin Standard Library",
+      "copyright": "Copyright 2010-2024 JetBrains s.r.o. and Kotlin Programming Language contributors.",
+      "licence": "apache_2_0",
+      "url": "https://github.com/JetBrains/kotlin",
+      "modules": [
+        "org.jetbrains.kotlin:*"
+      ],
+      "notice": "Parts of the Kotlin Standard Library are derived from third-party code:\n- kotlin.collections: derived from GWT, (C) 2007-08 Google Inc. (Apache License 2.0)\n- kotlin.util UnsignedJVM: derived from Guava's UnsignedLongs, (C) 2011 The Guava Authors (Apache License 2.0)\n- kotlin.util MathJVM: derived from boost special math functions, Copyright Eric Ford & Hubert Holin 2001 (Boost Software License 1.0)\n- kotlin.time: derived from ThreeTen backport (3-clause BSD license):\n\nCopyright (c) 2007-present, Stephen Colebourne & Michael Nascimento Santos.\n\nAll rights reserved.\n\nRedistribution and use in source and binary forms, with or without\nmodification, are permitted provided that the following conditions are met:\n\n* Redistributions of source code must retain the above copyright notice,\n  this list of conditions and the following disclaimer.\n\n* Redistributions in binary form must reproduce the above copyright notice,\n  this list of conditions and the following disclaimer in the documentation\n  and/or other materials provided with the distribution.\n\n* Neither the name of JSR-310 nor the names of its contributors\n  may be used to endorse or promote products derived from this software\n  without specific prior written permission.\n\nTHIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS\n\"AS IS\" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT\nLIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR\nA PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR\nCONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,\nEXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,\nPROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR\nPROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF\nLIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING\nNEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS\nSOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE."
+    },
+    {
+      "name": "kotlinx.coroutines",
+      "copyright": "Copyright 2016-2025 JetBrains s.r.o and contributors",
+      "licence": "apache_2_0",
+      "url": "https://github.com/Kotlin/kotlinx.coroutines",
+      "modules": [
+        "org.jetbrains.kotlinx:kotlinx-coroutines-android",
+        "org.jetbrains.kotlinx:kotlinx-coroutines-bom",
+        "org.jetbrains.kotlinx:kotlinx-coroutines-core",
+        "org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm"
+      ],
+      "notice": "=========================================================================\n==  NOTICE file corresponding to the section 4 d of                    ==\n==  the Apache License, Version 2.0,                                   ==\n==  in this case for the kotlinx.coroutines library.                  ==\n=========================================================================\n\nkotlinx.coroutines library.\nCopyright 2016-2025 JetBrains s.r.o and contributors"
+    },
+    {
+      "name": "kotlinx-io",
+      "copyright": "Copyright 2017-2024 JetBrains s.r.o. and respective authors and developers. Portions derived from Okio, Copyright (C) 2019 Square, Inc.",
+      "licence": "apache_2_0",
+      "url": "https://github.com/Kotlin/kotlinx-io",
+      "modules": [
+        "org.jetbrains.kotlinx:kotlinx-io-core",
+        "org.jetbrains.kotlinx:kotlinx-io-core-jvm",
+        "org.jetbrains.kotlinx:kotlinx-io-bytestring",
+        "org.jetbrains.kotlinx:kotlinx-io-bytestring-jvm"
+      ]
+    },
+    {
+      "name": "kotlinx.serialization",
+      "copyright": "Copyright 2017-2019 JetBrains s.r.o and respective authors and developers",
+      "licence": "apache_2_0",
+      "url": "https://github.com/Kotlin/kotlinx.serialization",
+      "modules": [
+        "org.jetbrains.kotlinx:kotlinx-serialization-core",
+        "org.jetbrains.kotlinx:kotlinx-serialization-core-jvm",
+        "org.jetbrains.kotlinx:kotlinx-serialization-bom"
+      ],
+      "notice": "=========================================================================\n==  NOTICE file corresponding to the section 4 d of                    ==\n==  the Apache License, Version 2.0,                                   ==\n==  in this case for the kotlix.serialization library.                ==\n=========================================================================\n\nkotlinx.serialization library.\nCopyright 2017-2019 JetBrains s.r.o and respective authors and developers"
+    },
+    {
+      "name": "JetBrains Java Annotations",
+      "copyright": "Copyright 2000-2021 JetBrains s.r.o.",
+      "licence": "apache_2_0",
+      "url": "https://github.com/JetBrains/java-annotations",
+      "modules": [
+        "org.jetbrains:annotations"
+      ]
+    },
+    {
+      "name": "Ktor",
+      "copyright": "Copyright 2014-2024 JetBrains s.r.o and contributors.",
+      "licence": "apache_2_0",
+      "url": "https://github.com/ktorio/ktor",
+      "modules": [
+        "io.ktor:*"
+      ]
+    },
+    {
+      "name": "OkHttp",
+      "copyright": "Copyright (C) Square, Inc.",
+      "licence": "apache_2_0",
+      "url": "https://github.com/square/okhttp",
+      "modules": [
+        "com.squareup.okhttp3:*"
+      ],
+      "notice": "Note that publicsuffixes.gz is compiled from The Public Suffix List:\nhttps://publicsuffix.org/list/public_suffix_list.dat\n\nIt is subject to the terms of the Mozilla Public License, v. 2.0:\nhttps://mozilla.org/MPL/2.0/"
+    },
+    {
+      "name": "Okio",
+      "copyright": "Copyright (C) Square, Inc.",
+      "licence": "apache_2_0",
+      "url": "https://github.com/square/okio",
+      "modules": [
+        "com.squareup.okio:*"
+      ]
+    },
+    {
+      "name": "RootEncoder",
+      "copyright": "Copyright (C) 2024 pedroSG94.",
+      "licence": "apache_2_0",
+      "url": "https://github.com/pedroSG94/RootEncoder",
+      "modules": [
+        "com.github.pedroSG94.RootEncoder:*"
+      ]
+    },
+    {
+      "name": "Error Prone Annotations",
+      "copyright": "Copyright 2015 The Error Prone Authors.",
+      "licence": "apache_2_0",
+      "url": "https://github.com/google/error-prone",
+      "modules": [
+        "com.google.errorprone:*"
+      ]
+    },
+    {
+      "name": "Guava ListenableFuture",
+      "copyright": "Copyright (C) 2007 The Guava Authors",
+      "licence": "apache_2_0",
+      "url": "https://github.com/google/guava",
+      "modules": [
+        "com.google.guava:listenablefuture"
+      ]
+    },
+    {
+      "name": "RNNoise",
+      "copyright": "Copyright (c) 2007-2017, 2024 Jean-Marc Valin\nCopyright (c) 2023 Amazon\nCopyright (c) 2017, Mozilla\nCopyright (c) 2005-2017, Xiph.Org Foundation\nCopyright (c) 2003-2004, Mark Borgerding",
+      "licence": "bsd_3_clause_rnnoise",
+      "url": "https://github.com/xiph/rnnoise",
+      "modules": []
+    },
+    {
+      "name": "SLF4J API",
+      "copyright": "Copyright (c) 2004-2022 QOS.ch Sarl (Switzerland)",
+      "licence": "mit_slf4j",
+      "url": "https://www.slf4j.org",
+      "modules": [
+        "org.slf4j:*"
+      ]
+    },
+    {
+      "name": "Bouncy Castle",
+      "copyright": "Copyright (c) 2000-2023 The Legion of the Bouncy Castle Inc. (https://www.bouncycastle.org)",
+      "licence": "bouncy_castle",
+      "url": "https://www.bouncycastle.org",
+      "modules": [
+        "org.bouncycastle:*"
+      ]
+    },
+    {
+      "name": "DM Sans",
+      "copyright": "Copyright 2014 The DM Sans Project Authors (https://github.com/googlefonts/dm-fonts)",
+      "licence": "ofl_1_1",
+      "url": "https://github.com/googlefonts/dm-fonts",
+      "modules": []
+    },
+    {
+      "name": "Inter",
+      "copyright": "Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter)",
+      "licence": "ofl_1_1",
+      "url": "https://github.com/rsms/inter",
+      "modules": []
+    },
+    {
+      "name": "JetBrains Mono",
+      "copyright": "Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)",
+      "licence": "ofl_1_1",
+      "url": "https://github.com/JetBrains/JetBrainsMono",
+      "modules": []
+    },
+    {
+      "name": "Nunito",
+      "copyright": "Copyright 2014 The Nunito Project Authors (https://github.com/googlefonts/nunito)",
+      "licence": "ofl_1_1",
+      "url": "https://github.com/googlefonts/nunito",
+      "modules": []
+    },
+    {
+      "name": "Plus Jakarta Sans",
+      "copyright": "Copyright 2020 The Plus Jakarta Sans Project Authors (https://github.com/tokotype/PlusJakartaSans)",
+      "licence": "ofl_1_1",
+      "url": "https://github.com/tokotype/PlusJakartaSans",
+      "modules": []
+    },
+    {
+      "name": "Space Grotesk",
+      "copyright": "Copyright 2020 The Space Grotesk Project Authors (https://github.com/floriankarsten/space-grotesk)",
+      "licence": "ofl_1_1",
+      "url": "https://github.com/floriankarsten/space-grotesk",
+      "modules": []
+    },
+    {
+      "name": "Public Suffix List (bundled in OkHttp)",
+      "copyright": "Public Suffix List contributors",
+      "licence": "mpl_2_0",
+      "url": "https://publicsuffix.org",
+      "modules": [],
+      "notice": "Note that publicsuffixes.gz is compiled from The Public Suffix List:\nhttps://publicsuffix.org/list/public_suffix_list.dat\n\nIt is subject to the terms of the Mozilla Public License, v. 2.0:\nhttps://mozilla.org/MPL/2.0/"
+    },
+    {
+      "name": "Google Play In-App Updates",
+      "copyright": "Google LLC",
+      "licence": "play_core_sdk_terms",
+      "url": "https://developer.android.com/guide/playcore/in-app-updates",
+      "modules": [
+        "com.google.android.play:*"
+      ]
+    },
+    {
+      "name": "Google Play services (Basement, Tasks)",
+      "copyright": "Google LLC",
+      "licence": "android_sdk_license",
+      "url": "https://developers.google.com/android/guides/overview",
+      "modules": [
+        "com.google.android.gms:*"
+      ]
+    }
+  ]
+}

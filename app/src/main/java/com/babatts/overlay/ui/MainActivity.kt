@@ -4156,9 +4156,9 @@ class MainActivity : AppCompatActivity() {
             .setMessage(
                 listOf(
                     getString(R.string.licences_rnnoise_intro),
-                    read(R.raw.rnnoise_license),
+                    read(R.raw.licence_bsd_3_clause_rnnoise),
                     getString(R.string.licences_apache_intro),
-                    read(R.raw.apache_license),
+                    read(R.raw.licence_apache_2_0),
                     getString(R.string.licences_mit_intro),
                     read(R.raw.mit_licenses)
                 ).joinToString("\n\n")
