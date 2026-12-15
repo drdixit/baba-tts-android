@@ -37,10 +37,10 @@
             Baba TTS uses <strong>YouTube API Services</strong> to connect your YouTube channel, manage live broadcasts, and read live chat aloud. By using YouTube features in Baba TTS, you agree to the <a href="https://www.youtube.com/t/terms" rel="noopener noreferrer">YouTube Terms of Service</a> and the <a href="https://policies.google.com/privacy" rel="noopener noreferrer">Google Privacy Policy</a>.
         </p>
         <p>
-            Baba TTS's use and transfer of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy" rel="noopener noreferrer">Google API Services User Data Policy</a>, including the Limited Use requirements.
+            Baba TTS's use and transfer to any other app of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy" rel="noopener noreferrer">Google API Services User Data Policy</a>, including the Limited Use requirements.
         </p>
         <ul>
-            <li><strong>Data accessed and actions performed:</strong> With your OAuth 2.0 consent (<code>https://www.googleapis.com/auth/youtube</code>), Baba TTS reads your YouTube channel ID, title, handle, and avatar URL; lists, creates, binds, starts, and ends your live broadcasts; creates and reads live streams (including stream ingestion details); deletes unused broadcasts created by the app; sets your chosen broadcast category via <code>videos.update</code>; looks up public channels or live video links you enter (via <code>channels</code>, <code>playlistItems</code>, <code>videos</code>, and rate-limited <code>search</code>); and reads live chat messages, author display names, author channel IDs, Super Chat/Super Sticker amounts, and membership events.</li>
+            <li><strong>Data accessed and actions performed:</strong> With your OAuth 2.0 consent (<code>https://www.googleapis.com/auth/youtube</code>), Baba TTS reads your YouTube channel ID, title, handle, and avatar URL; lists, creates, binds, starts, and ends your live broadcasts; creates and reads live streams (including stream ingestion details); deletes unused broadcasts created by the app; sets your chosen broadcast category via <code>videos.update</code>; looks up public channels or live video links you enter (via <code>channels</code>, <code>playlistItems</code>, <code>videos</code>, and rate-limited <code>search</code>); and polls <code>liveChatMessages</code> to read live chat messages, author display names, author channel IDs, Super Chat/Super Sticker amounts, and membership events.</li>
             <li><strong>On-device storage &amp; encryption:</strong> Your OAuth refresh token and saved RTMP(S)/YouTube stream key are encrypted on-device using <strong>Android Keystore</strong> (AES-GCM) in app-private preferences excluded from Android cloud backups and device-to-device transfers. Broadcast settings (stream ID, title, privacy, category), connected channel metadata, avatar thumbnail cache (<code>yt_avatars</code>), custom channel input/resolved IDs, and banned chat authors (display names and channel IDs) are stored locally in app-private storage (excluded from cloud backups and device-to-device transfers).</li>
             <li><strong>Temporary speech files, streaming &amp; recordings:</strong> Each spoken chat message is formatted as <code>&lt;author&gt; says: &lt;message&gt;</code> and may be written briefly to temporary audio files in the app's cache directory (deleted after playback or cancellation). When live streaming is active, screen video, microphone audio, mixed TTS audio, and optional camera picture-in-picture are transmitted directly from your device to the RTMP(S) destination you configured (YouTube Live or a custom RTMP(S) server). When local recording or stream-copy recording is active, output is saved to <code>Movies/BabaTTS</code>.</li>
             <li><strong>No developer server or data selling:</strong> Baba TTS does not upload Google/YouTube data to any developer server, sell user data, or use it for advertising.</li>
@@ -65,7 +65,7 @@
             <li><strong>Chat text &amp; audio cache:</strong> Live chat text is kept only in memory while queued/speaking; temporary synthesized audio files are deleted after playback.</li>
             <li><strong>Sign-out &amp; Google revocation:</strong> Tapping <strong>Settings → Clear YouTube login</strong> (or channel switcher → <strong>Sign out</strong>) deletes your OAuth refresh token, channel metadata, live stream ID, and <code>yt_avatars</code> cache, and makes a best-effort background attempt to revoke the token at Google (<code>https://oauth2.googleapis.com/revoke</code>) when online. If Google rejects a token as revoked (<code>invalid_grant</code>), Baba TTS likewise deletes the stored refresh token, channel metadata, and avatar cache automatically.</li>
             <li><strong>Revoke from Google:</strong> You can revoke access anytime at <a href="https://myaccount.google.com/permissions" rel="noopener noreferrer">myaccount.google.com/permissions</a> or <a href="https://security.google.com/settings/security/permissions" rel="noopener noreferrer">security.google.com/settings/security/permissions</a>.</li>
-            <li><strong>Other local items:</strong> Your saved stream key, Azure Speech key, and custom chat channel input are retained on-device until you clear those fields, clear app storage in Android Settings, or uninstall Baba TTS. Banned chat authors (display names and channel IDs) are retained locally for up to 30 days unless you clear app storage or uninstall earlier. Saved recordings in <code>Movies/BabaTTS</code> remain in device storage until you delete them.</li>
+            <li><strong>Other local items:</strong> Your saved stream key, Azure Speech key, and custom chat channel input/resolved channel ID are retained on-device until you clear those fields, clear app storage in Android Settings, or uninstall Baba TTS. Banned chat authors (display names and channel IDs) are retained locally for up to 30 days unless you clear app storage or uninstall earlier. Saved recordings in <code>Movies/BabaTTS</code> remain in device storage until you delete them.</li>
         </ul>
 
         <h2>5. Children's Privacy</h2>
@@ -75,21 +75,14 @@
 
         <h2>6. Changes to This Policy &amp; Contact</h2>
         <p>
-            We may update this Privacy Policy from time to time; any changes will be posted on this page with an updated effective date. For privacy or data-deletion requests, email <a href="mailto:drdixit6@gmail.com">drdixit6@gmail.com</a> or contact the developer via <a href="https://github.com/drdixit/baba-tts-android/issues" rel="noopener noreferrer"><picture><source srcset="assets/github-logo.gif" media="(prefers-reduced-motion: no-preference)" /><img class="inline-icon" src="assets/github-logo-static.png" alt="" width="20" height="20" /></picture>github.com/drdixit/baba-tts-android/issues</a>.
+            We may update this Privacy Policy from time to time; any changes will be posted on this page with an updated effective date. For privacy or data-deletion requests, email <a href="mailto:drdixit6@gmail.com">drdixit6@gmail.com</a> or open an issue at <a href="https://github.com/drdixit/baba-tts-android/issues" rel="noopener noreferrer">github.com/drdixit/baba-tts-android/issues</a>.
         </p>
     </main>
 
     <footer>
         <p>
-            Baba TTS ·
-            <a href="https://github.com/drdixit/baba-tts-android" rel="noopener noreferrer"><picture><source srcset="assets/github-logo.gif" media="(prefers-reduced-motion: no-preference)" /><img class="inline-icon" src="assets/github-logo-static.png" alt="" width="20" height="20" /></picture>GitHub</a> ·
-            <a href="https://www.youtube.com/channel/UCHEiIMMqN9LFoBHbnykg0KQ" rel="noopener noreferrer"><picture><source srcset="assets/youtube-logo.gif" media="(prefers-reduced-motion: no-preference)" /><img class="inline-icon" src="assets/youtube-logo-static.png" alt="" width="20" height="20" /></picture>BABA On PC</a> ·
-            <a href="https://www.youtube.com/channel/UCiz4lqlVpaB4PpK-1aecMgQ" rel="noopener noreferrer"><picture><source srcset="assets/youtube-logo.gif" media="(prefers-reduced-motion: no-preference)" /><img class="inline-icon" src="assets/youtube-logo-static.png" alt="" width="20" height="20" /></picture>baba<span lang="gu">જી</span></a>
-        </p>
-        <p>
             <a href="/">Home</a> ·
             <a href="/terms">Terms of Service</a> ·
-            <a href="mailto:drdixit6@gmail.com">drdixit6@gmail.com</a> ·
             <a href="https://www.youtube.com/t/terms" rel="noopener noreferrer">YouTube Terms</a> ·
             <a href="https://policies.google.com/privacy" rel="noopener noreferrer">Google Privacy Policy</a>
         </p>
