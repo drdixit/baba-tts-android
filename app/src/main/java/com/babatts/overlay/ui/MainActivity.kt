@@ -26,7 +26,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import android.text.format.Formatter
 import android.speech.tts.TextToSpeech
 import android.view.View
 import android.view.ViewGroup
@@ -35,6 +34,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.ScrollView
 import android.widget.Toast
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -75,11 +75,7 @@ import com.babatts.overlay.capture.youtube.YouTubeLiveApi
 import com.babatts.overlay.capture.youtube.YouTubeOAuth
 import com.babatts.overlay.databinding.ActivityMainBinding
 import com.babatts.overlay.databinding.DialogSettingsBinding
-import com.babatts.overlay.databinding.DialogUpdateProgressBinding
-import com.babatts.overlay.update.AppUpdater
-import com.babatts.overlay.update.ReleaseInfo
-import com.babatts.overlay.update.UpdateEvents
-import com.babatts.overlay.update.UpdateException
+import com.babatts.overlay.update.PlayStoreUpdater
 import com.babatts.overlay.service.FloatingOverlayService
 import com.babatts.overlay.tts.AzureTtsClient
 import com.babatts.overlay.tts.BabaSpeechEngine
@@ -89,13 +85,9 @@ import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.slider.Slider
-import okhttp3.Call
-import okhttp3.OkHttpClient
-import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
-import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
@@ -173,15 +165,14 @@ class MainActivity : AppCompatActivity() {
             val saved = savedChannelInput.trim()
             val draft = draftChannelInput.trim()
             if (!chatEnabled) return StreamKeyChatHint(StreamKeyChatState.CHAT_OFF)
+            if (!signedIn) return StreamKeyChatHint(StreamKeyChatState.MISSING_CHANNEL)
             return when {
                 draft.isNotEmpty() && draft != saved ->
                     StreamKeyChatHint(StreamKeyChatState.DRAFT_PENDING, draft)
                 saved.isNotEmpty() ->
                     StreamKeyChatHint(StreamKeyChatState.SAVED_CUSTOM, saved)
-                signedIn ->
-                    StreamKeyChatHint(StreamKeyChatState.SIGNED_IN_CHANNEL, ownChannelTitle)
                 else ->
-                    StreamKeyChatHint(StreamKeyChatState.MISSING_CHANNEL)
+                    StreamKeyChatHint(StreamKeyChatState.SIGNED_IN_CHANNEL, ownChannelTitle)
             }
         }
 
@@ -238,34 +229,14 @@ class MainActivity : AppCompatActivity() {
 
     private val lookupExecutor = Executors.newSingleThreadExecutor()
     private val youtubeApiExecutor = Executors.newSingleThreadExecutor()
-    private val updateExecutor = Executors.newSingleThreadExecutor()
-    /** The update check or download in progress, if any. */
-    @Volatile private var updater: AppUpdater? = null
-    private val updateEventsListener = object : UpdateEvents.Listener {
-        override fun onUpdateConfirm(intent: Intent) {
-            // Installing closes the app, which would end a recording or stream started meanwhile.
-            if (isCaptureActive()) {
-                showUpdateMessage(getString(R.string.update_busy))
-                return
-            }
-            try {
-                startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            } catch (e: RuntimeException) {
-                showUpdateError(R.string.update_error_install)
-            }
-        }
-
-        override fun onUpdateFailure(messageRes: Int) = showUpdateError(messageRes)
+    private val playUpdateLauncher = registerForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { _ ->
+        // Play In-App Updates handles cancellation/completion via InstallStateUpdatedListener & AppUpdateInfo.
     }
-    /** Shown again once the user returns from allowing installs, so they tap Update now themselves. */
-    private var updateAwaitingPermission: ReleaseInfo? = null
+    private lateinit var playStoreUpdater: PlayStoreUpdater
     private val youTubeLiveApi = YouTubeLiveApi()
-    private val lookupClient = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .build()
     private val lookupSeq = AtomicLong(0L)
-    private val activeLookupCall = AtomicReference<Call?>(null)
     @Volatile
     private var isResolvingChannelStandalone = false
     @Volatile
@@ -310,8 +281,13 @@ class MainActivity : AppCompatActivity() {
             if (FloatingOverlayService.isRunning) {
                 captureOverlayOffWarning = null
             }
+            if (!ScreenCaptureManager.isYouTubeSignedIn(this@MainActivity)) {
+                ytAccessToken = null
+                clearExistingBroadcast()
+            }
             updateOverlayServiceStatus()
             updateYouTubeStatusUi()
+            updateCaptureYouTubeUi()
             updateCaptureStatusUi()
         }
     }
@@ -721,6 +697,12 @@ class MainActivity : AppCompatActivity() {
 
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        playStoreUpdater = PlayStoreUpdater(
+            context = this,
+            updateLauncher = playUpdateLauncher,
+            isUiActive = { !isFinishing && !isDestroyed },
+            onUpdateDownloaded = { showPlayUpdateReadyDialog() }
+        )
 
         applyMascotCornerClip()
         applyEdgeToEdgeInsets()
@@ -789,7 +771,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
-        UpdateEvents.attach(updateEventsListener)
+        playStoreUpdater.startListening()
         if (!isYoutubeReceiverRegistered) {
             ContextCompat.registerReceiver(
                 this,
@@ -816,10 +798,7 @@ class MainActivity : AppCompatActivity() {
             mainHandler.removeCallbacks(ytBrowserCancelRunnable)
             mainHandler.postDelayed(ytBrowserCancelRunnable, 250L)
         }
-        updateAwaitingPermission?.let { release ->
-            updateAwaitingPermission = null
-            if (packageManager.canRequestPackageInstalls()) showUpdateAvailable(release)
-        }
+        playStoreUpdater.resumePendingUpdateIfNeeded { isCaptureActive() }
         updateMicControlsUi()
         if (ScreenCaptureManager.hasMicPermission(this)) {
             audioPermissionNeedsSettings = false
@@ -856,7 +835,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
-        UpdateEvents.detach(updateEventsListener)
+        playStoreUpdater.stopListening()
         micMeterRunning = false
         mainHandler.removeCallbacks(micMeterTick)
         if (isYoutubeReceiverRegistered) {
@@ -885,19 +864,10 @@ class MainActivity : AppCompatActivity() {
         mainHandler.removeCallbacks(ytBrowserCancelRunnable)
         super.onDestroy()
         lookupSeq.incrementAndGet()
-        activeLookupCall.getAndSet(null)?.cancel()
         lookupExecutor.shutdownNow()
         // shutdown(), not shutdownNow(): let an in-flight request finish so its result handler
         // can clean up (e.g. delete a broadcast created after the activity went away).
         youtubeApiExecutor.shutdown()
-        // A rebuilt screen must never finish an update on its own: the user taps Update again.
-        updater?.cancel()
-        updater = null
-        updateExecutor.shutdownNow()
-        lookupClient.dispatcher.cancelAll()
-        // Closing a TLS socket writes to the network, which the main thread may not do.
-        Thread { lookupClient.connectionPool.evictAll() }.start()
-        lookupClient.dispatcher.executorService.shutdown()
         mainHandler.removeCallbacksAndMessages(null)
         if (::streamPreview.isInitialized) streamPreview.release()
         binding.previewOverlayPill.background = null
@@ -1243,19 +1213,11 @@ class MainActivity : AppCompatActivity() {
 
         val ytEnabled = prefs.getBoolean(FloatingOverlayService.PREF_ENABLE_YOUTUBE, false)
         val ytChannel = prefs.getString(FloatingOverlayService.PREF_YT_CHANNEL_ID, "") ?: ""
-        val ytMode = prefs.getString(FloatingOverlayService.PREF_YT_CHAT_MODE, YouTubeMessageParser.CHAT_MODE_LIVE)
-            ?: YouTubeMessageParser.CHAT_MODE_LIVE
 
         isUpdatingYouTubeUi = true
         binding.switchYoutubeEnabled.isChecked = ytEnabled
         isUpdatingYouTubeUi = false
         binding.editYtChannelId.setText(ytChannel)
-        val modeBtnId = if (ytMode.equals(YouTubeMessageParser.CHAT_MODE_TOP, ignoreCase = true)) {
-            R.id.btn_yt_mode_top
-        } else {
-            R.id.btn_yt_mode_live
-        }
-        binding.toggleYtChatMode.check(modeBtnId)
         updateYouTubeStatusUi()
         loadCaptureCardConfig()
     }
@@ -1644,15 +1606,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        binding.toggleYtChatMode.addOnButtonCheckedListener { _, _, isChecked ->
-            if (!isChecked || isUpdatingYouTubeUi) return@addOnButtonCheckedListener
-            applyYouTubeSettings(
-                enable = binding.switchYoutubeEnabled.isChecked,
-                startServiceIfStopped = false,
-                showToast = false
-            )
-        }
-
         binding.editYtChannelId.doAfterTextChanged {
             binding.inputLayoutYtChannel.error = null
             standaloneLookupError = null
@@ -1791,20 +1744,16 @@ class MainActivity : AppCompatActivity() {
         if (::streamPreview.isInitialized) streamPreview.refresh()
     }
 
-    private fun getSelectedYouTubeChatMode(): String {
-        return if (binding.toggleYtChatMode.checkedButtonId == R.id.btn_yt_mode_top) {
-            YouTubeMessageParser.CHAT_MODE_TOP
-        } else {
-            YouTubeMessageParser.CHAT_MODE_LIVE
-        }
-    }
+    private fun isUnsupportedChannelUrl(input: String): Boolean =
+        YouTubeMessageParser.looksLikeUrlInput(input) &&
+            YouTubeMessageParser.extractVideoIdFromUrl(input) == null
 
     private fun syncPendingChannelInputBeforeStart() {
         cancelStandaloneChannelLookup()
         standaloneLookupError = null
         binding.inputLayoutYtChannel.error = null
         val channelInput = binding.editYtChannelId.text?.toString()?.trim().orEmpty()
-        if (channelInput.isNotEmpty() && !YouTubeMessageParser.looksLikeUrlInput(channelInput)) {
+        if (channelInput.isNotEmpty() && !isUnsupportedChannelUrl(channelInput)) {
             val savedInput = prefs.getString(FloatingOverlayService.PREF_YT_CHANNEL_ID, "") ?: ""
             if (channelInput != savedInput) {
                 val editor = prefs.edit().putString(FloatingOverlayService.PREF_YT_CHANNEL_ID, channelInput)
@@ -1824,7 +1773,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun cancelStandaloneChannelLookup() {
         lookupSeq.incrementAndGet()
-        activeLookupCall.getAndSet(null)?.cancel()
         isResolvingChannelStandalone = false
     }
 
@@ -1832,26 +1780,26 @@ class MainActivity : AppCompatActivity() {
         val cleanInput = channelInput.trim()
         if (cleanInput.isEmpty() ||
             YouTubeMessageParser.isCanonicalChannelId(cleanInput) ||
-            YouTubeMessageParser.looksLikeUrlInput(cleanInput)
+            YouTubeMessageParser.looksLikeUrlInput(cleanInput) ||
+            !YouTubeAuthHelper.hasStoredSignIn(this)
         ) {
             return
         }
 
         val seq = lookupSeq.incrementAndGet()
-        activeLookupCall.getAndSet(null)?.cancel()
         isResolvingChannelStandalone = true
         standaloneLookupError = null
         updateYouTubeStatusUi()
 
+        val appContext = applicationContext
         try {
             lookupExecutor.execute {
                 val result = YouTubeChatPoller.lookupChannelId(
-                    client = lookupClient,
-                    youtubeBaseUrl = "https://www.youtube.com",
-                    input = cleanInput,
-                    onCallCreated = { call -> activeLookupCall.set(call) },
-                    onCallFinished = { call -> activeLookupCall.compareAndSet(call, null) },
-                    isCancelled = { lookupSeq.get() != seq }
+                    api = youTubeLiveApi,
+                    tokenProvider = { failedToken ->
+                        YouTubeAuthHelper.silentTokenBlocking(appContext, failedToken)
+                    },
+                    input = cleanInput
                 )
                 mainHandler.post {
                     if (isFinishing || isDestroyed || lookupSeq.get() != seq) return@post
@@ -1873,8 +1821,14 @@ class MainActivity : AppCompatActivity() {
                                 binding.inputLayoutYtChannel.error = result.message
                             }
                         }
+                        is YouTubeChatPoller.ChannelLookupResult.AuthRequired,
                         is YouTubeChatPoller.ChannelLookupResult.NetworkError -> {
-                            standaloneLookupError = cleanInput to result.message
+                            val msg = when (result) {
+                                is YouTubeChatPoller.ChannelLookupResult.AuthRequired -> result.message
+                                is YouTubeChatPoller.ChannelLookupResult.NetworkError -> result.message
+                                else -> ""
+                            }
+                            standaloneLookupError = cleanInput to msg
                         }
                     }
                     updateYouTubeStatusUi()
@@ -1896,10 +1850,29 @@ class MainActivity : AppCompatActivity() {
         showToast: Boolean
     ) {
         val channelInput = binding.editYtChannelId.text?.toString()?.trim().orEmpty()
-        val chatMode = getSelectedYouTubeChatMode()
+        val hasSignIn = YouTubeAuthHelper.hasStoredSignIn(this)
 
         binding.inputLayoutYtChannel.error = null
         standaloneLookupError = null
+
+        if (enable && !hasSignIn) {
+            cancelStandaloneChannelLookup()
+            isUpdatingYouTubeUi = true
+            binding.switchYoutubeEnabled.isChecked = false
+            isUpdatingYouTubeUi = false
+            val editor = prefs.edit().putBoolean(FloatingOverlayService.PREF_ENABLE_YOUTUBE, false)
+            if (!isUnsupportedChannelUrl(channelInput)) {
+                editor.putString(FloatingOverlayService.PREF_YT_CHANNEL_ID, channelInput)
+            }
+            editor.apply()
+            if (FloatingOverlayService.isRunning) {
+                broadcastConfigUpdate(includeAzureFields = false)
+            }
+            selectTab(TAB_GO_LIVE)
+            updateYouTubeStatusUi()
+            Toast.makeText(this, R.string.yt_needs_channel, Toast.LENGTH_LONG).show()
+            return
+        }
 
         // Empty means "my channel" when signed in.
         val usesOwnChannel = channelInput.isEmpty() && ScreenCaptureManager.isYouTubeSignedIn(this)
@@ -1911,7 +1884,6 @@ class MainActivity : AppCompatActivity() {
             prefs.edit()
                 .putBoolean(FloatingOverlayService.PREF_ENABLE_YOUTUBE, false)
                 .putString(FloatingOverlayService.PREF_YT_CHANNEL_ID, "")
-                .putString(FloatingOverlayService.PREF_YT_CHAT_MODE, chatMode)
                 .remove(FloatingOverlayService.PREF_YT_RESOLVED_INPUT)
                 .remove(FloatingOverlayService.PREF_YT_RESOLVED_CHANNEL_ID)
                 .apply()
@@ -1921,22 +1893,20 @@ class MainActivity : AppCompatActivity() {
             if (enable) {
                 selectTab(TAB_GO_LIVE)
                 chatOptionsExpanded = true
-                binding.inputLayoutYtChannel.error = "Enter a YouTube username, @handle, or Channel ID"
+                binding.inputLayoutYtChannel.error = getString(R.string.yt_needs_channel)
             }
             updateYouTubeStatusUi()
-            // The field can only take focus once it is shown.
-            if (enable) focusChannelInput()
             return
         }
 
-        if (enable && YouTubeMessageParser.looksLikeUrlInput(channelInput)) {
+        if (enable && isUnsupportedChannelUrl(channelInput)) {
             val savedEnabled = prefs.getBoolean(FloatingOverlayService.PREF_ENABLE_YOUTUBE, false)
             isUpdatingYouTubeUi = true
             binding.switchYoutubeEnabled.isChecked = savedEnabled
             isUpdatingYouTubeUi = false
             selectTab(TAB_GO_LIVE)
             chatOptionsExpanded = true
-            binding.inputLayoutYtChannel.error = "Enter a username, @handle, or UC… Channel ID (no URL)"
+            binding.inputLayoutYtChannel.error = "Enter a @handle, Channel ID, or YouTube video URL"
             updateYouTubeStatusUi()
             focusChannelInput()
             return
@@ -1944,15 +1914,17 @@ class MainActivity : AppCompatActivity() {
 
         val editor = prefs.edit()
             .putString(FloatingOverlayService.PREF_YT_CHANNEL_ID, channelInput)
-            .putString(FloatingOverlayService.PREF_YT_CHAT_MODE, chatMode)
 
-        val isCanonical = usesOwnChannel || YouTubeMessageParser.isCanonicalChannelId(channelInput)
+        val isDirectVideo = YouTubeMessageParser.extractVideoIdFromUrl(channelInput) != null
+        val isCanonical = usesOwnChannel || isDirectVideo || YouTubeMessageParser.isCanonicalChannelId(channelInput)
         val alreadyResolved = prefs.getString(FloatingOverlayService.PREF_YT_RESOLVED_INPUT, "") == channelInput &&
             !prefs.getString(FloatingOverlayService.PREF_YT_RESOLVED_CHANNEL_ID, "").isNullOrEmpty()
 
-        if (usesOwnChannel) {
+        if (usesOwnChannel || isDirectVideo) {
             cancelStandaloneChannelLookup()
-            clearChatChannel(editor)
+            editor.remove(FloatingOverlayService.PREF_YT_RESOLVED_INPUT)
+            editor.remove(FloatingOverlayService.PREF_YT_RESOLVED_CHANNEL_ID)
+            if (usesOwnChannel) clearChatChannel(editor)
         } else if (isCanonical) {
             cancelStandaloneChannelLookup()
             editor.putString(FloatingOverlayService.PREF_YT_RESOLVED_INPUT, channelInput)
@@ -2008,7 +1980,7 @@ class MainActivity : AppCompatActivity() {
         val savedInput = prefs.getString(FloatingOverlayService.PREF_YT_CHANNEL_ID, "") ?: ""
         val currentFieldText = binding.editYtChannelId.text?.toString()?.trim().orEmpty()
         val ownChannelId = ScreenCaptureManager.signedInChannelId(this)
-        val signedIn = ownChannelId.isNotEmpty()
+        val signedIn = ownChannelId.isNotEmpty() && YouTubeAuthHelper.hasStoredSignIn(this)
         val activeInput = savedInput.ifEmpty { ownChannelId }
         val effectiveInput = currentFieldText.ifEmpty { activeInput }
         val usesOwn = signedIn && savedInput.isEmpty() && currentFieldText.isEmpty()
@@ -2019,7 +1991,10 @@ class MainActivity : AppCompatActivity() {
         val savedResolvedInput = prefs.getString(FloatingOverlayService.PREF_YT_RESOLVED_INPUT, "") ?: ""
         val savedResolvedId = prefs.getString(FloatingOverlayService.PREF_YT_RESOLVED_CHANNEL_ID, "") ?: ""
 
-        val status = if (rawStatus.channelInput == null || rawStatus.channelInput == activeInput) {
+        val status = if (rawStatus.channelInput == null ||
+            rawStatus.channelInput == savedInput ||
+            (savedInput.isEmpty() && (rawStatus.channelInput.isEmpty() || rawStatus.channelInput == ownChannelId))
+        ) {
             rawStatus
         } else {
             null
@@ -2038,7 +2013,8 @@ class MainActivity : AppCompatActivity() {
             binding.textYtResolvedChannel.visibility = View.VISIBLE
         } else if (!resolvedChannelId.isNullOrBlank() &&
             currentFieldText.isNotBlank() &&
-            !YouTubeMessageParser.isCanonicalChannelId(currentFieldText)
+            !YouTubeMessageParser.isCanonicalChannelId(currentFieldText) &&
+            YouTubeMessageParser.extractVideoIdFromUrl(currentFieldText) == null
         ) {
             binding.textYtResolvedChannel.text = "Channel ID: $resolvedChannelId"
             binding.textYtResolvedChannel.setTextColor(ContextCompat.getColor(this, R.color.baba_accent_text))
@@ -2059,7 +2035,7 @@ class MainActivity : AppCompatActivity() {
 
         // Signed in on the own channel, an earlier "enter a channel" error no longer applies.
         if (usesOwn) binding.inputLayoutYtChannel.error = null
-        val needsChannel = enabled && effectiveInput.isBlank()
+        val needsChannel = enabled && (!signedIn || effectiveInput.isBlank())
         val detailsForced = (signedIn && !usesOwn) ||
             needsChannel ||
             currentFieldText != savedInput ||
@@ -2096,7 +2072,12 @@ class MainActivity : AppCompatActivity() {
             statusText = getString(R.string.youtube_status_off)
             pillBgColor = R.color.baba_surface_inset
             pillTextColor = R.color.baba_text_secondary
-        } else if (!running && effectiveInput.isBlank() && ScreenCaptureManager.signedInChannelId(this).isBlank()) {
+        } else if (!running && !signedIn) {
+            pillText = getString(R.string.youtube_pill_error)
+            statusText = getString(R.string.yt_needs_channel)
+            pillBgColor = R.color.baba_surface_inset
+            pillTextColor = R.color.baba_text_secondary
+        } else if (!running && effectiveInput.isBlank()) {
             pillText = getString(R.string.youtube_pill_error)
             statusText = getString(R.string.yt_needs_channel)
             pillBgColor = R.color.baba_surface_inset
@@ -2170,8 +2151,6 @@ class MainActivity : AppCompatActivity() {
         val fontStyle = getSelectedFontStyle()
         val ytEnabled = prefs.getBoolean(FloatingOverlayService.PREF_ENABLE_YOUTUBE, false)
         val ytChannel = prefs.getString(FloatingOverlayService.PREF_YT_CHANNEL_ID, "") ?: ""
-        val ytMode = prefs.getString(FloatingOverlayService.PREF_YT_CHAT_MODE, YouTubeMessageParser.CHAT_MODE_LIVE)
-            ?: YouTubeMessageParser.CHAT_MODE_LIVE
 
         val intent = Intent(this, FloatingOverlayService::class.java).apply {
             action = FloatingOverlayService.ACTION_UPDATE_CONFIG
@@ -2186,7 +2165,6 @@ class MainActivity : AppCompatActivity() {
             putExtra(FloatingOverlayService.EXTRA_FONT_STYLE, fontStyle)
             putExtra(FloatingOverlayService.EXTRA_ENABLE_YOUTUBE, ytEnabled)
             putExtra(FloatingOverlayService.EXTRA_YT_CHANNEL_ID, ytChannel)
-            putExtra(FloatingOverlayService.EXTRA_YT_CHAT_MODE, ytMode)
             if (includeAzureFields) {
                 putExtra(FloatingOverlayService.EXTRA_KEY, binding.editAzureKey.text?.toString()?.trim().orEmpty())
                 putExtra(FloatingOverlayService.EXTRA_REGION, binding.editAzureRegion.text?.toString()?.trim().orEmpty())
@@ -2220,8 +2198,6 @@ class MainActivity : AppCompatActivity() {
         val fontStyle = getSelectedFontStyle()
         val ytEnabled = prefs.getBoolean(FloatingOverlayService.PREF_ENABLE_YOUTUBE, false)
         val ytChannel = prefs.getString(FloatingOverlayService.PREF_YT_CHANNEL_ID, "") ?: ""
-        val ytMode = prefs.getString(FloatingOverlayService.PREF_YT_CHAT_MODE, YouTubeMessageParser.CHAT_MODE_LIVE)
-            ?: YouTubeMessageParser.CHAT_MODE_LIVE
 
         val intent = Intent(this, FloatingOverlayService::class.java).apply {
             action = FloatingOverlayService.ACTION_START
@@ -2236,7 +2212,6 @@ class MainActivity : AppCompatActivity() {
             putExtra(FloatingOverlayService.EXTRA_FONT_STYLE, fontStyle)
             putExtra(FloatingOverlayService.EXTRA_ENABLE_YOUTUBE, ytEnabled)
             putExtra(FloatingOverlayService.EXTRA_YT_CHANNEL_ID, ytChannel)
-            putExtra(FloatingOverlayService.EXTRA_YT_CHAT_MODE, ytMode)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             startForegroundService(intent)
@@ -2545,6 +2520,10 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnStreamKeyChatAction.setOnClickListener {
+            if (!YouTubeAuthHelper.hasStoredSignIn(this)) {
+                startYouTubeSignIn()
+                return@setOnClickListener
+            }
             val chatEnabled = prefs.getBoolean(FloatingOverlayService.PREF_ENABLE_YOUTUBE, false)
             chatOptionsExpanded = true
             updateYouTubeStatusUi()
@@ -2921,19 +2900,34 @@ class MainActivity : AppCompatActivity() {
             result: List<YouTubeBroadcastInfo>?,
             token: String?,
             error: String?,
-            rejectedToken: String? = null
+            rejectedToken: String? = null,
+            authExpired: Boolean = false
         ) {
             mainHandler.post {
                 loadingBroadcasts = false
                 if (isFinishing || isDestroyed) return@post
                 updateCaptureStatusUi()
                 // The account may have been switched while this was loading.
-                val sameChannel = ScreenCaptureManager.signedInChannelId(this) == channelId
+                val currentChannelId = ScreenCaptureManager.signedInChannelId(this)
+                val sameChannel = currentChannelId == channelId
+                val signedOutNow = !ScreenCaptureManager.isYouTubeSignedIn(this)
+                val resolvedError = if (authExpired) {
+                    getString(
+                        if (signedOutNow) R.string.yt_error_sign_in_expired
+                        else R.string.yt_error_expired_switch
+                    )
+                } else {
+                    error
+                }
                 if (sameChannel) {
                     // Only forget the token YouTube rejected, never a newer one.
                     if (rejectedToken != null && ytAccessToken == rejectedToken) ytAccessToken = null
                     token?.let { ytAccessToken = it }
-                    ytAuthErrorMessage = error
+                    ytAuthErrorMessage = resolvedError
+                } else if (signedOutNow) {
+                    ytAccessToken = null
+                    clearExistingBroadcast()
+                    if (resolvedError != null) ytAuthErrorMessage = resolvedError
                 }
                 updateCaptureYouTubeUi()
                 if (sameChannel && result != null && useExistingBroadcast && !isCaptureActive() && !captureLaunchInFlight) {
@@ -2956,7 +2950,7 @@ class MainActivity : AppCompatActivity() {
                             return@execute
                         }
                         YouTubeAuthHelper.Silent.NeedsSignIn -> {
-                            finish(null, null, getString(R.string.yt_error_expired_switch))
+                            finish(null, null, null, authExpired = true)
                             return@execute
                         }
                     }
@@ -2972,9 +2966,10 @@ class MainActivity : AppCompatActivity() {
                     finish(
                         null,
                         null,
-                        if (unauthorized) getString(R.string.yt_error_expired_switch)
+                        if (unauthorized) null
                         else (e as? YouTubeApiException)?.message ?: "Unable to load your broadcasts.",
-                        rejectedToken = if (unauthorized) startToken else null
+                        rejectedToken = if (unauthorized) startToken else null,
+                        authExpired = unauthorized
                     )
                 }
             }
@@ -3902,13 +3897,14 @@ class MainActivity : AppCompatActivity() {
                 else -> R.string.btn_use_sign_in
             }
         )
-        val ownTitle = if (signedIn) {
+        val chatSignedIn = signedIn && YouTubeAuthHelper.hasStoredSignIn(this)
+        val ownTitle = if (chatSignedIn) {
             ScreenCaptureManager.loadYouTubeChannelTitle(this)
                 .ifBlank { ScreenCaptureManager.signedInChannelId(this) }
         } else {
             ""
         }
-        updateStreamKeyChatNoteUi(signedIn = signedIn, ownTitle = ownTitle)
+        updateStreamKeyChatNoteUi(signedIn = chatSignedIn, ownTitle = ownTitle)
 
         if (!ytAuthErrorMessage.isNullOrBlank()) {
             binding.textCaptureYtError.text = ytAuthErrorMessage
@@ -3953,7 +3949,7 @@ class MainActivity : AppCompatActivity() {
             }
             StreamKeyChatState.MISSING_CHANNEL -> {
                 binding.textStreamKeyChatNote.setText(R.string.stream_key_chat_missing)
-                binding.btnStreamKeyChatAction.setText(R.string.btn_stream_key_chat_set)
+                binding.btnStreamKeyChatAction.setText(R.string.btn_yt_sign_in)
             }
         }
     }
@@ -4030,6 +4026,10 @@ class MainActivity : AppCompatActivity() {
             dialog.dismiss()
             checkForUpdates()
         }
+        view.rowTermsPrivacy.setOnClickListener {
+            dialog.dismiss()
+            showTermsAndPrivacy()
+        }
         view.rowLicences.setOnClickListener {
             dialog.dismiss()
             showLicences()
@@ -4039,170 +4039,50 @@ class MainActivity : AppCompatActivity() {
     private fun currentVersionName(): String =
         packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
 
-    /** Runs [block] on the main thread if this screen is still alive and [job] is still current. */
-    private fun postUpdateResult(job: AppUpdater, block: () -> Unit) = runOnUiThread {
-        if (isFinishing || isDestroyed || updater !== job) return@runOnUiThread
-        block()
-    }
-
-    private fun showUpdateProgress(title: String, job: AppUpdater): DialogUpdateProgressBinding {
-        val view = DialogUpdateProgressBinding.inflate(layoutInflater)
-        openDialog?.dismiss()
-        openDialog = MaterialAlertDialogBuilder(this)
-            .setTitle(title)
-            .setView(view.root)
-            .setCancelable(false)
-            .setNegativeButton(android.R.string.cancel) { _, _ ->
-                job.cancel()
-                if (updater === job) updater = null
-            }
-            .show()
-        return view
-    }
-
-    /** Asks GitHub for a newer release. Only ever runs because the user tapped Check for updates. */
     private fun checkForUpdates() {
-        if (updater != null) return
-        val job = AppUpdater()
-        updater = job
         val current = currentVersionName()
-        showUpdateProgress(getString(R.string.update_checking), job)
-        val progressDialog = openDialog
-        updateExecutor.execute {
-            val result = runCatching { job.findUpdate(current) }
-            postUpdateResult(job) {
-                updater = null
-                dismissUpdateProgress(progressDialog)
-                result.onSuccess { release ->
-                    if (release == null) showUpdateMessage(getString(R.string.update_up_to_date, current))
-                    else showUpdateAvailable(release)
-                }.onFailure { showUpdateError(it, R.string.update_error_check) }
-            }
-        }
+        playStoreUpdater.checkForUpdates(
+            isCaptureActive = { isCaptureActive() },
+            onBusy = { showUpdateMessage(getString(R.string.update_busy)) },
+            onUpToDate = { showUpdateMessage(getString(R.string.update_up_to_date, current)) },
+            onPlayStoreFallback = { showPlayStoreFallbackDialog() }
+        )
     }
 
-    private fun showUpdateAvailable(release: ReleaseInfo) {
-        val notes = release.notes
-            .replace("**", "")
-            .lines()
-            .joinToString("\n") { it.trimStart('#', ' ').ifEmpty { it } }
-            .trim()
-            .let { if (it.length > 1500) it.take(1500).trimEnd() + "…" else it }
-        val body = getString(
-            R.string.update_available_body,
-            currentVersionName(),
-            Formatter.formatShortFileSize(this, release.apkSize)
-        )
+    private fun showPlayUpdateReadyDialog() {
+        if (isFinishing || isDestroyed) return
         openDialog?.dismiss()
         openDialog = MaterialAlertDialogBuilder(this)
-            .setTitle(getString(R.string.update_available_title, release.version))
-            .setMessage(if (notes.isEmpty()) body else "$body\n\n$notes")
-            .setPositiveButton(R.string.update_now) { _, _ -> startUpdate(release) }
+            .setTitle(R.string.update_ready_title)
+            .setMessage(R.string.update_ready_body)
+            .setPositiveButton(R.string.update_restart) { _, _ ->
+                if (isCaptureActive()) {
+                    showUpdateMessage(getString(R.string.update_busy))
+                } else {
+                    playStoreUpdater.completeUpdate()
+                }
+            }
             .setNegativeButton(R.string.update_later, null)
             .show()
     }
 
-    /** Downloads, checks and installs [release]. Only ever runs because the user tapped Update now. */
-    private fun startUpdate(release: ReleaseInfo) {
-        if (updater != null) return
-        if (isCaptureActive()) {
-            showUpdateMessage(getString(R.string.update_busy))
-            return
-        }
-        if (!packageManager.canRequestPackageInstalls()) {
-            openDialog?.dismiss()
-            openDialog = MaterialAlertDialogBuilder(this)
-                .setTitle(R.string.update_permission_title)
-                .setMessage(R.string.update_permission_body)
-                .setPositiveButton(R.string.update_open_settings) { _, _ ->
-                    updateAwaitingPermission = release
-                    try {
-                        startActivity(
-                            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))
-                        )
-                    } catch (e: ActivityNotFoundException) {
-                        updateAwaitingPermission = null
-                        showUpdateError(R.string.update_error_install)
-                    }
-                }
-                .setNegativeButton(android.R.string.cancel, null)
-                .show()
-            return
-        }
-        val job = AppUpdater()
-        updater = job
-        val view = showUpdateProgress(getString(R.string.update_downloading, release.version), job)
-        val progressDialog = openDialog
-        view.progressUpdate.isIndeterminate = false
-        view.progressUpdate.max = 1000
-        val totalText = Formatter.formatShortFileSize(this, release.apkSize)
-        view.textUpdateProgress.text = getString(R.string.update_progress, Formatter.formatShortFileSize(this, 0), totalText)
-        val app = applicationContext
-        val updateDir = File(cacheDir, "updates")
-        updateExecutor.execute {
-            var lastStep = -1
-            val result = runCatching {
-                val apk = job.download(release, updateDir) { done, total ->
-                    val step = (done * 1000 / total).toInt()
-                    if (step != lastStep) {
-                        lastStep = step
-                        postUpdateResult(job) {
-                            view.progressUpdate.setProgressCompat(step, false)
-                            view.textUpdateProgress.text = getString(
-                                R.string.update_progress,
-                                Formatter.formatShortFileSize(this, done),
-                                totalText
-                            )
-                        }
-                    }
-                }
-                postUpdateResult(job) {
-                    // Material can't switch a visible bar to indeterminate; keep it full instead.
-                    view.progressUpdate.setProgressCompat(1000, false)
-                    view.textUpdateProgress.setText(R.string.update_verifying)
-                }
-                try {
-                    AppUpdater.verifyApk(app, apk)
-                    // Last chance to back out: the user cancelled, or this screen went away.
-                    if (job.isCancelled || updater !== job || isDestroyed) {
-                        throw UpdateException(R.string.update_cancelled)
-                    }
-                    AppUpdater.install(app, apk, job)
-                } finally {
-                    apk.delete()
-                }
-            }
-            postUpdateResult(job) {
-                updater = null
-                dismissUpdateProgress(progressDialog)
-                result.onFailure { showUpdateError(it, R.string.update_error_download) }
-            }
-        }
-    }
-
-    /** Closes only the progress dialog: an installer error may already be showing on top of it. */
-    private fun dismissUpdateProgress(progressDialog: androidx.appcompat.app.AlertDialog?) {
-        progressDialog?.dismiss()
-        if (openDialog === progressDialog) openDialog = null
-    }
-
-    private fun showUpdateError(error: Throwable, @androidx.annotation.StringRes fallback: Int) {
-        val res = (error as? UpdateException)?.messageRes ?: fallback
-        if (res == R.string.update_cancelled) return
-        showUpdateError(res)
-    }
-
-    private fun showUpdateError(@androidx.annotation.StringRes messageRes: Int) {
-        if (messageRes == R.string.update_cancelled) return
+    private fun showPlayStoreFallbackDialog() {
+        if (isFinishing || isDestroyed) return
         openDialog?.dismiss()
         openDialog = MaterialAlertDialogBuilder(this)
-            .setTitle(R.string.update_failed_title)
-            .setMessage(messageRes)
-            .setPositiveButton(android.R.string.ok, null)
+            .setTitle(R.string.update_play_store_title)
+            .setMessage(R.string.update_play_store_body)
+            .setPositiveButton(R.string.update_open_play_store) { _, _ ->
+                if (!PlayStoreUpdater.openPlayStore(this)) {
+                    Toast.makeText(this, R.string.update_play_store_unavailable, Toast.LENGTH_LONG).show()
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
             .show()
     }
 
     private fun showUpdateMessage(message: String) {
+        if (isFinishing || isDestroyed) return
         openDialog?.dismiss()
         openDialog = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.update_check)
@@ -4211,10 +4091,65 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    private fun showTermsAndPrivacy() {
+        if (isFinishing || isDestroyed) return
+        openDialog?.dismiss()
+        val padH = dpToPx(24)
+        val padTop = dpToPx(12)
+        val container = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(padH, padTop, padH, dpToPx(4))
+        }
+        container.addView(
+            TextView(this).apply {
+                setText(R.string.terms_privacy_body)
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.baba_text_primary))
+                textSize = 14f
+                setPadding(0, 0, 0, dpToPx(12))
+            }
+        )
+        val links = listOf(
+            R.string.terms_baba_privacy to "https://babatts.pages.dev/privacy",
+            R.string.terms_baba_terms to "https://babatts.pages.dev/terms",
+            R.string.terms_youtube_tos to "https://www.youtube.com/t/terms",
+            R.string.terms_google_privacy to "https://policies.google.com/privacy",
+            R.string.terms_google_permissions to "https://myaccount.google.com/permissions"
+        )
+        for ((labelRes, url) in links) {
+            container.addView(
+                com.google.android.material.button.MaterialButton(
+                    this,
+                    null,
+                    com.google.android.material.R.attr.materialButtonOutlinedStyle
+                ).apply {
+                    setText(labelRes)
+                    isAllCaps = false
+                    setOnClickListener { openExternalUrl(url) }
+                }
+            )
+        }
+        val scroll = ScrollView(this).apply { addView(container) }
+        openDialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.terms_privacy_title)
+            .setView(scroll)
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
+    }
+
+    private fun openExternalUrl(url: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, R.string.yt_error_no_browser, Toast.LENGTH_LONG).show()
+        }
+    }
+
     /** Whichever app dialog is showing, apart from [stopDialog]. */
     private var openDialog: androidx.appcompat.app.AlertDialog? = null
 
     private fun showLicences() {
+        if (isFinishing || isDestroyed) return
+        openDialog?.dismiss()
         fun read(id: Int) = resources.openRawResource(id).bufferedReader().use { it.readText() }
         openDialog = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.licences_title)

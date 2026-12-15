@@ -13,13 +13,9 @@
 
 ## 2. Signing Keys & Secrets (MANDATORY)
 
-> [!IMPORTANT]
-> **The Android release signing key lives in `keys/` and must never be committed, pushed, uploaded or shared.**
-> - `keys/` holds `baba-tts-release.jks` and `keystore.properties` (passwords), or an external file referenced by `BABA_TTS_KEYSTORE_PROPERTIES`. It is git-ignored in `.gitignore`; never remove those ignore rules, never `git add -f` anything inside it, and never move the key to a tracked path.
-> - Before every commit or push, check that nothing from `keys/`, no `*.jks` / `*.keystore`, no `keystore.properties`, and no `local.properties` is staged (`git status`, `git diff --cached --name-only`). If one is, unstage it and tell the user.
-> - Never print the passwords or the key in chat, logs, commit messages, release notes, issues, PRs or delegate/subagent tasks. Only the certificate fingerprints (SHA-1 / SHA-256) are public and may be shared.
-> - Never attach the key to a GitHub release or any other upload. Releases carry only `baba-tts-android-vX.Y.Z-beta.apk` and `SHA256SUMS.txt`.
-> - Never create, replace or rotate the key unless the user explicitly asks: every installed copy depends on it for updates.
+- Never commit, push, upload, or print anything in `keys/`, `*.jks`, `*.keystore`, `keystore.properties`, or `local.properties`.
+- Keep them git-ignored in `.gitignore`, and never `git add -f` or move the signing key to a tracked path.
+- Never create, replace, or rotate the key unless explicitly asked; installed copies depend on it for updates.
 
 ---
 

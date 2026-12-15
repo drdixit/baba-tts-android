@@ -41,6 +41,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import com.babatts.overlay.R
 import com.babatts.overlay.capture.TtsSpeakingState
+import com.babatts.overlay.capture.youtube.YouTubeAuthHelper
 import com.babatts.overlay.model.ChatMessage
 import com.babatts.overlay.model.WordBoundary
 import com.babatts.overlay.tts.AzureTtsClient
@@ -103,7 +104,6 @@ class FloatingOverlayService : Service(), BabaSpeechEngine.SpeechEventListener {
         const val PREF_YT_RESOLVED_INPUT = "overlay_yt_resolved_input"
         const val PREF_YT_RESOLVED_CHANNEL_ID = "overlay_yt_resolved_channel_id"
         const val PREF_YT_AUTO_CHAT_APPLIED = "overlay_yt_auto_chat_applied"
-        const val PREF_YT_CHAT_MODE = "overlay_yt_chat_mode"
 
         const val FONT_SIZE_SMALL = "small"
         const val FONT_SIZE_MEDIUM = "medium"
@@ -140,7 +140,6 @@ class FloatingOverlayService : Service(), BabaSpeechEngine.SpeechEventListener {
         const val EXTRA_FONT_STYLE = "extra_font_style"
         const val EXTRA_ENABLE_YOUTUBE = "extra_enable_youtube"
         const val EXTRA_YT_CHANNEL_ID = "extra_yt_channel_id"
-        const val EXTRA_YT_CHAT_MODE = "extra_yt_chat_mode"
 
         // Pre-computed color constant (100% opaque white text on dark-mode composite glass)
         const val COLOR_TEXT_WHITE = 0xFFFFFFFF.toInt()
@@ -540,19 +539,24 @@ class FloatingOverlayService : Service(), BabaSpeechEngine.SpeechEventListener {
         }
         setupTouchListener()
 
-        youtubePoller = YouTubeChatPoller(object : YouTubeChatPoller.Listener {
-            override fun onMessageReceived(message: ChatMessage, isPriority: Boolean) {
-                speechEngine.enqueue(message, isPriority)
-            }
+        youtubePoller = YouTubeChatPoller(
+            listener = object : YouTubeChatPoller.Listener {
+                override fun onMessageReceived(message: ChatMessage, isPriority: Boolean) {
+                    speechEngine.enqueue(message, isPriority)
+                }
 
-            override fun onStatusChanged(status: YouTubeChatPoller.Status) {
-                publishYouTubeStatus(status)
-            }
+                override fun onStatusChanged(status: YouTubeChatPoller.Status) {
+                    publishYouTubeStatus(status)
+                }
 
-            override fun isAuthorBanned(authorName: String, authorId: String?): Boolean {
-                return speechEngine.isAuthorBanned(authorName, authorId)
+                override fun isAuthorBanned(authorName: String, authorId: String?): Boolean {
+                    return speechEngine.isAuthorBanned(authorName, authorId)
+                }
+            },
+            tokenProvider = { failedToken ->
+                YouTubeAuthHelper.silentTokenBlocking(applicationContext, failedToken)
             }
-        })
+        )
 
         isRunning = true
         ContextCompat.registerReceiver(
@@ -600,19 +604,25 @@ class FloatingOverlayService : Service(), BabaSpeechEngine.SpeechEventListener {
     private fun configureYouTubeFromPrefs() {
         val enabled = prefs.getBoolean(PREF_ENABLE_YOUTUBE, false)
         val channelId = prefs.getString(PREF_YT_CHANNEL_ID, "") ?: ""
-        val chatMode = prefs.getString(PREF_YT_CHAT_MODE, YouTubeMessageParser.CHAT_MODE_LIVE)
-            ?: YouTubeMessageParser.CHAT_MODE_LIVE
+        val signedIn = YouTubeAuthHelper.hasStoredSignIn(this)
+        val authGeneration = if (signedIn) YouTubeAuthHelper.currentGeneration() else -1L
         // A custom channel wins; otherwise read the stream this app is sending, then the
         // signed-in channel.
         val custom = channelId.trim()
         if (custom.isNotEmpty()) {
-            youtubePoller?.configure(enabled, custom, chatMode)
+            youtubePoller?.configure(
+                enabled = enabled,
+                channelId = custom,
+                isOwnChannel = false,
+                authGeneration = authGeneration
+            )
         } else {
             youtubePoller?.configure(
-                enabled,
-                ScreenCaptureManager.signedInChannelId(this),
-                chatMode,
-                LiveChatSession.videoId
+                enabled = enabled,
+                channelId = "",
+                videoId = LiveChatSession.videoId,
+                isOwnChannel = signedIn,
+                authGeneration = authGeneration
             )
         }
     }
@@ -710,10 +720,6 @@ class FloatingOverlayService : Service(), BabaSpeechEngine.SpeechEventListener {
                     prefEditor.putString(PREF_YT_CHANNEL_ID, it)
                     youtubeConfigProvided = true
                 }
-                intent.getStringExtra(EXTRA_YT_CHAT_MODE)?.let {
-                    prefEditor.putString(PREF_YT_CHAT_MODE, it)
-                    youtubeConfigProvided = true
-                }
 
                 val fontSize = intent.getStringExtra(EXTRA_FONT_SIZE)
                 val fontStyle = intent.getStringExtra(EXTRA_FONT_STYLE)
@@ -735,7 +741,7 @@ class FloatingOverlayService : Service(), BabaSpeechEngine.SpeechEventListener {
                 }
             }
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {

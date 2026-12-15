@@ -360,7 +360,7 @@ class AudioAndQueueTest {
     }
 
     @Test
-    fun testYouTubeChannelLookupAndHtmlExtraction() {
+    fun testYouTubeChannelIdAndVideoUrlParsing() {
         val sampleChannelId = "UC1234567890abcdefghijkl"
         assertTrue(com.babatts.overlay.youtube.YouTubeMessageParser.isCanonicalChannelId(sampleChannelId))
         assertFalse(com.babatts.overlay.youtube.YouTubeMessageParser.isCanonicalChannelId("UCshort"))
@@ -372,152 +372,48 @@ class AudioAndQueueTest {
         assertFalse(com.babatts.overlay.youtube.YouTubeMessageParser.looksLikeUrlInput("BabaIsLive"))
 
         assertEquals(
-            listOf("https://www.youtube.com/@BabaIsLive"),
-            com.babatts.overlay.youtube.YouTubeMessageParser.buildChannelLookupUrls("@BabaIsLive")
+            "dQw4w9WgXcQ",
+            com.babatts.overlay.youtube.YouTubeMessageParser.extractVideoIdFromUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
         )
-        assertEquals(
-            listOf("https://www.youtube.com/@Baba%20Live"),
-            com.babatts.overlay.youtube.YouTubeMessageParser.buildChannelLookupUrls("@Baba Live")
-        )
-        assertEquals(
-            listOf(
-                "https://www.youtube.com/@BabaIsLive",
-                "https://www.youtube.com/c/BabaIsLive",
-                "https://www.youtube.com/user/BabaIsLive"
-            ),
-            com.babatts.overlay.youtube.YouTubeMessageParser.buildChannelLookupUrls("BabaIsLive")
-        )
-        assertEquals(emptyList<String>(), com.babatts.overlay.youtube.YouTubeMessageParser.buildChannelLookupUrls("@"))
-        assertEquals(
-            emptyList<String>(),
-            com.babatts.overlay.youtube.YouTubeMessageParser.buildChannelLookupUrls(sampleChannelId)
-        )
-        assertEquals(
-            "https://www.youtube.com/channel/$sampleChannelId/live",
-            com.babatts.overlay.youtube.YouTubeMessageParser.buildCanonicalChannelLiveUrl(sampleChannelId)
-        )
-
-        val channelHtmlWithSidebar = """
-            <html>
-            <head>
-                <meta itemprop="identifier" content="$sampleChannelId">
-                <link rel="canonical" href="https://www.youtube.com/channel/$sampleChannelId">
-            </head>
-            <body>
-                <script>var ytInitialData = {"metadata":{"channelMetadataRenderer":{"externalId":"$sampleChannelId"}},"sidebar":{"channelId":"UCother9999999999999999"}};</script>
-            </body>
-            </html>
-        """.trimIndent()
-        assertEquals(
-            sampleChannelId,
-            com.babatts.overlay.youtube.YouTubeMessageParser.extractChannelIdFromHtml(channelHtmlWithSidebar)
-        )
-
-        val reversedMetaHtml = """
-            <html><head><meta content="$sampleChannelId" itemprop="channelId"></head><body>{"channelId":"UCother9999999999999999"}</body></html>
-        """.trimIndent()
-        assertEquals(
-            sampleChannelId,
-            com.babatts.overlay.youtube.YouTubeMessageParser.extractChannelIdFromHtml(reversedMetaHtml)
-        )
-
-        val rssOnlyHtml = """
-            <html><head><link rel="alternate" type="application/rss+xml" href="https://www.youtube.com/feeds/videos.xml?channel_id=$sampleChannelId"></head><body>{"channelId":"UCother9999999999999999"}</body></html>
-        """.trimIndent()
-        assertEquals(
-            sampleChannelId,
-            com.babatts.overlay.youtube.YouTubeMessageParser.extractChannelIdFromHtml(rssOnlyHtml)
-        )
-
-        val sidebarOnlyHtml = """<html><body>{"sidebar":{"channelId":"UCother9999999999999999"}}</body></html>"""
-        assertEquals(
-            null,
-            com.babatts.overlay.youtube.YouTubeMessageParser.extractChannelIdFromHtml(sidebarOnlyHtml)
-        )
-
-        // Offline channel /live HTML with trailer VOD "videoId" must NOT match as live
-        val offlineChannelHtml = """
-            <html>
-            <head><link rel="canonical" href="https://www.youtube.com/channel/$sampleChannelId"></head>
-            <body><script>var ytInitialData = {"contents":{"twoColumnBrowseResultsRenderer":{"tabs":[{"videoId":"dQw4w9WgXcQ"}]}}};</script></body>
-            </html>
-        """.trimIndent()
-        assertEquals(
-            null,
-            com.babatts.overlay.youtube.YouTubeMessageParser.extractVideoIdFromHtml(offlineChannelHtml)
-        )
-
-        val liveWatchFallbackHtml = """
-            <html><script>var cfg={"isLive":true,"videoId":"dQw4w9WgXcQ"};</script></html>
-        """.trimIndent()
         assertEquals(
             "dQw4w9WgXcQ",
-            com.babatts.overlay.youtube.YouTubeMessageParser.extractVideoIdFromHtml(liveWatchFallbackHtml)
-        )
-
-        val htmlWithSemicolonsInJson = """
-            <html>
-            <link rel="canonical" href="https://www.youtube.com/watch?v=abcDEF12345">
-            <script>"INNERTUBE_API_KEY":"AIzaTestKey123";</script>
-            <script>var ytInitialData = {"tracking":"a=1&amp;b=2;c=3","contents":{"liveChatRenderer":{"header":{"liveChatHeaderRenderer":{"viewSelector":{"sortFilterSubMenuRenderer":{"subMenuItems":[{"title":"Top chat","selected":true,"continuation":{"reloadContinuationData":{"continuation":"TOP_CONT_TOKEN"}}},{"title":"Live chat","selected":false,"continuation":{"reloadContinuationData":{"continuation":"LIVE_CONT_TOKEN"}}}]}}}}}}};</script>
-            </html>
-        """.trimIndent()
-
-        assertEquals("abcDEF12345", com.babatts.overlay.youtube.YouTubeMessageParser.extractVideoIdFromHtml(htmlWithSemicolonsInJson))
-        assertEquals("AIzaTestKey123", com.babatts.overlay.youtube.YouTubeMessageParser.extractInnertubeApiKey(htmlWithSemicolonsInJson))
-        val initialData = com.babatts.overlay.youtube.YouTubeMessageParser.extractYtInitialData(htmlWithSemicolonsInJson)
-        assertTrue(initialData != null)
-        assertEquals(
-            "LIVE_CONT_TOKEN",
-            com.babatts.overlay.youtube.YouTubeMessageParser.extractContinuationToken(
-                initialData,
-                com.babatts.overlay.youtube.YouTubeMessageParser.CHAT_MODE_LIVE
-            )
+            com.babatts.overlay.youtube.YouTubeMessageParser.extractVideoIdFromUrl("youtu.be/dQw4w9WgXcQ?si=123")
         )
         assertEquals(
-            "TOP_CONT_TOKEN",
-            com.babatts.overlay.youtube.YouTubeMessageParser.extractContinuationToken(
-                initialData,
-                com.babatts.overlay.youtube.YouTubeMessageParser.CHAT_MODE_TOP
-            )
+            "abcDEF12345",
+            com.babatts.overlay.youtube.YouTubeMessageParser.extractVideoIdFromUrl("https://youtube.com/live/abcDEF12345")
         )
-
-        // Fallback HTML continuation regex when initialData is null
         assertEquals(
-            "FALLBACK_TOKEN",
-            com.babatts.overlay.youtube.YouTubeMessageParser.extractContinuationToken(
-                null,
-                com.babatts.overlay.youtube.YouTubeMessageParser.CHAT_MODE_LIVE,
-                """{"continuation":"FALLBACK_TOKEN"}"""
-            )
+            null,
+            com.babatts.overlay.youtube.YouTubeMessageParser.extractVideoIdFromUrl("https://www.youtube.com/@BabaIsLive")
+        )
+        assertEquals(
+            null,
+            com.babatts.overlay.youtube.YouTubeMessageParser.extractVideoIdFromUrl("https://example.com/watch?v=dQw4w9WgXcQ")
         )
     }
 
     @Test
-    fun testYouTubeChatActionParsingAndColdStartClassification() {
-        val textAction = org.json.JSONObject(
+    fun testYouTubeDataApiMessageParsingAndColdStartClassification() {
+        val textItem = org.json.JSONObject(
             """
             {
-              "addChatItemAction": {
-                "item": {
-                  "liveChatTextMessageRenderer": {
-                    "id": "msg-1",
-                    "timestampUsec": "500000000",
-                    "authorExternalChannelId": "UCauthor1",
-                    "authorName": {"simpleText": "BabaFan"},
-                    "message": {
-                      "runs": [
-                        {"text": "Clutch play "},
-                        {"emoji": {"emojiId": ":fire:", "shortcuts": [":fire:"]}}
-                      ]
-                    }
-                  }
-                }
+              "id": "msg-1",
+              "snippet": {
+                "type": "textMessageEvent",
+                "publishedAt": "1970-01-01T00:08:20Z",
+                "hasDisplayContent": true,
+                "displayMessage": "Clutch play :fire:",
+                "textMessageDetails": { "messageText": "Clutch play :fire:" }
+              },
+              "authorDetails": {
+                "channelId": "UCauthor1",
+                "displayName": "BabaFan"
               }
             }
             """.trimIndent()
         )
-        val parsedText = com.babatts.overlay.youtube.YouTubeMessageParser.parseChatAction(textAction)
+        val parsedText = com.babatts.overlay.youtube.YouTubeMessageParser.parseLiveChatMessage(textItem)
         assertTrue(parsedText != null)
         assertEquals("msg-1", parsedText!!.msgId)
         assertEquals("BabaFan", parsedText.authorName)
@@ -526,28 +422,113 @@ class AudioAndQueueTest {
         assertFalse(parsedText.isSuperchat)
         assertEquals(500_000_000L, parsedText.timestampUsec)
 
-        val superChatAction = org.json.JSONObject(
+        val superChatItem = org.json.JSONObject(
             """
             {
-              "addChatItemAction": {
-                "item": {
-                  "liveChatPaidMessageRenderer": {
-                    "id": "sc-1",
-                    "timestampUsec": 470000000,
-                    "authorExternalChannelId": null,
-                    "purchaseAmountText": {"simpleText": "$5.00"}
-                  }
+              "id": "sc-1",
+              "snippet": {
+                "type": "superChatEvent",
+                "publishedAt": "1970-01-01T00:07:50Z",
+                "hasDisplayContent": true,
+                "superChatDetails": {
+                  "amountDisplayString": "$5.00",
+                  "userComment": ""
                 }
-              }
+              },
+              "authorDetails": {}
             }
             """.trimIndent()
         )
-        val parsedSuper = com.babatts.overlay.youtube.YouTubeMessageParser.parseChatAction(superChatAction)
+        val parsedSuper = com.babatts.overlay.youtube.YouTubeMessageParser.parseLiveChatMessage(superChatItem)
         assertTrue(parsedSuper != null)
         assertTrue(parsedSuper!!.isSuperchat)
         assertEquals("Anonymous", parsedSuper.authorName)
         assertEquals(null, parsedSuper.authorId)
         assertEquals("Super Chat: $5.00", parsedSuper.text)
+
+        val stickerItem = org.json.JSONObject(
+            """
+            {
+              "id": "st-1",
+              "snippet": {
+                "type": "superStickerEvent",
+                "publishedAt": "1970-01-01T00:08:21Z",
+                "hasDisplayContent": true,
+                "superStickerDetails": {
+                  "amountDisplayString": "₹40.00",
+                  "superStickerMetadata": { "altText": "GG!" }
+                }
+              },
+              "authorDetails": { "displayName": "Donor" }
+            }
+            """.trimIndent()
+        )
+        val parsedSticker = com.babatts.overlay.youtube.YouTubeMessageParser.parseLiveChatMessage(stickerItem)
+        assertEquals("Super Sticker (₹40.00): GG!", parsedSticker?.text)
+        assertTrue(parsedSticker!!.isSuperchat)
+
+        val giftDropItem = org.json.JSONObject(
+            """
+            {
+              "id": "gm-1",
+              "snippet": { "type": "giftMembershipReceivedEvent", "displayMessage": "Received gift" },
+              "authorDetails": { "displayName": "User" }
+            }
+            """.trimIndent()
+        )
+        assertEquals(null, com.babatts.overlay.youtube.YouTubeMessageParser.parseLiveChatMessage(giftDropItem))
+
+        val sponsorItem = org.json.JSONObject(
+            """
+            {
+              "id": "ns-1",
+              "snippet": {
+                "type": "newSponsorEvent",
+                "publishedAt": "1970-01-01T00:08:22Z",
+                "displayMessage": "Welcome new member!"
+              },
+              "authorDetails": { "displayName": "Supporter" }
+            }
+            """.trimIndent()
+        )
+        val parsedSponsor = com.babatts.overlay.youtube.YouTubeMessageParser.parseLiveChatMessage(sponsorItem)
+        assertEquals("Welcome new member!", parsedSponsor?.text)
+        assertTrue(parsedSponsor!!.isSuperchat)
+
+        val milestoneItem = org.json.JSONObject(
+            """
+            {
+              "id": "mm-1",
+              "snippet": {
+                "type": "memberMilestoneChatEvent",
+                "publishedAt": "1970-01-01T00:08:23Z",
+                "displayMessage": "Member for 6 months",
+                "memberMilestoneChatDetails": { "userComment": "Keep grinding!" }
+              },
+              "authorDetails": { "displayName": "Veteran" }
+            }
+            """.trimIndent()
+        )
+        assertEquals("Member for 6 months", com.babatts.overlay.youtube.YouTubeMessageParser.parseLiveChatMessage(milestoneItem)?.text)
+
+        val giftingItem = org.json.JSONObject(
+            """
+            {
+              "id": "mg-1",
+              "snippet": {
+                "type": "membershipGiftingEvent",
+                "publishedAt": "1970-01-01T00:08:24Z",
+                "displayMessage": "Gifted 5 memberships"
+              },
+              "authorDetails": { "displayName": "Whale" }
+            }
+            """.trimIndent()
+        )
+        assertEquals("Gifted 5 memberships", com.babatts.overlay.youtube.YouTubeMessageParser.parseLiveChatMessage(giftingItem)?.text)
+
+        val chatEndedItem = org.json.JSONObject("""{"id":"end1","snippet":{"type":"chatEndedEvent"}}""")
+        assertTrue(com.babatts.overlay.youtube.YouTubeMessageParser.isChatEndedEvent(chatEndedItem))
+        assertEquals(null, com.babatts.overlay.youtube.YouTubeMessageParser.parseLiveChatMessage(chatEndedItem))
 
         val watermark = 500_000_000L
         assertEquals(
@@ -633,74 +614,93 @@ class AudioAndQueueTest {
     }
 
     @Test
-    fun testYouTubePollerUsernameToChannelIdAndSessionAgainstLocalMockServer() {
+    fun testYouTubeDataApiPollerResolvesChannelAndPollsMessagesWithMockServer() {
         val expectedChannelId = "UC1234567890abcdefghijkl"
-        val server = java.net.ServerSocket(0, 10, java.net.InetAddress.getByName("127.0.0.1"))
-        val port = server.localPort
-        val pollCount = java.util.concurrent.atomic.AtomicInteger(0)
-
-        val serverThread = Thread {
-            while (!server.isClosed) {
-                val sock = try { server.accept() } catch (_: Exception) { break }
-                try {
-                    val reader = sock.getInputStream().bufferedReader()
-                    val reqLine = reader.readLine() ?: ""
-                    var contentLength = 0
-                    while (true) {
-                        val h = reader.readLine() ?: break
-                        if (h.isEmpty()) break
-                        if (h.startsWith("Content-Length:", ignoreCase = true)) {
-                            contentLength = h.substringAfter(":").trim().toIntOrNull() ?: 0
-                        }
+        val server = okhttp3.mockwebserver.MockWebServer()
+        server.enqueue(
+            okhttp3.mockwebserver.MockResponse().setBody(
+                """{"items":[{"id":"$expectedChannelId","snippet":{"title":"Baba Live"},"contentDetails":{"relatedPlaylists":{"uploads":"UU1234567890abcdefghijkl"}}}]}"""
+            )
+        )
+        server.enqueue(
+            okhttp3.mockwebserver.MockResponse().setBody(
+                """{"items":[{"contentDetails":{"videoId":"dQw4w9WgXcQ"}}]}"""
+            )
+        )
+        server.enqueue(
+            okhttp3.mockwebserver.MockResponse().setBody(
+                """{"items":[{"id":"dQw4w9WgXcQ","snippet":{"title":"Live","liveBroadcastContent":"live"},"liveStreamingDetails":{"activeLiveChatId":"chat-live-1"}}]}"""
+            )
+        )
+        server.enqueue(
+            okhttp3.mockwebserver.MockResponse().setBody(
+                """
+                {
+                  "nextPageToken": "page-2",
+                  "pollingIntervalMillis": 100,
+                  "items": [
+                    {
+                      "id": "old1",
+                      "snippet": {
+                        "type": "textMessageEvent",
+                        "publishedAt": "1970-01-01T00:08:20Z",
+                        "hasDisplayContent": true,
+                        "displayMessage": "Old backlog"
+                      },
+                      "authorDetails": { "channelId": "UCold", "displayName": "OldUser" }
+                    },
+                    {
+                      "id": "sc1",
+                      "snippet": {
+                        "type": "superChatEvent",
+                        "publishedAt": "1970-01-01T00:08:00Z",
+                        "hasDisplayContent": true,
+                        "superChatDetails": { "amountDisplayString": "$10", "userComment": "Hype!" }
+                      },
+                      "authorDetails": { "channelId": "UCdonor", "displayName": "Donor" }
                     }
-                    if (contentLength > 0) {
-                        val buf = CharArray(contentLength)
-                        var read = 0
-                        while (read < contentLength) {
-                            val r = reader.read(buf, read, contentLength - read)
-                            if (r <= 0) break
-                            read += r
-                        }
-                    }
-
-                    val (statusLine, body) = when {
-                        reqLine.contains("GET /@BabaIsLive ") -> {
-                            "HTTP/1.1 404 Not Found" to "<html>Not Found</html>"
-                        }
-                        reqLine.contains("GET /c/BabaIsLive ") -> {
-                            "HTTP/1.1 200 OK" to """<html><meta itemprop="identifier" content="$expectedChannelId"><script>var y={"externalId":"$expectedChannelId"};</script></html>"""
-                        }
-                        reqLine.contains("GET /channel/$expectedChannelId/live ") -> {
-                            "HTTP/1.1 200 OK" to """<html><link rel="canonical" href="https://www.youtube.com/watch?v=dQw4w9WgXcQ"></html>"""
-                        }
-                        reqLine.contains("/live_chat?v=dQw4w9WgXcQ") -> {
-                            "HTTP/1.1 200 OK" to """<html><script>"INNERTUBE_API_KEY":"TESTKEY";</script><script>var ytInitialData = {"note":"a;b","contents":{"liveChatRenderer":{"header":{"liveChatHeaderRenderer":{"viewSelector":{"sortFilterSubMenuRenderer":{"subMenuItems":[{"title":"Top chat","selected":true,"continuation":{"reloadContinuationData":{"continuation":"TOP_TOK"}}},{"title":"Live chat","selected":false,"continuation":{"reloadContinuationData":{"continuation":"LIVE_TOK"}}}]}}}}}}};</script></html>"""
-                        }
-                        reqLine.contains("get_live_chat") -> {
-                            val n = pollCount.incrementAndGet()
-                            val json = if (n == 1) {
-                                """{"continuationContents":{"liveChatContinuation":{"actions":[{"addChatItemAction":{"item":{"liveChatTextMessageRenderer":{"id":"old1","timestampUsec":"500000000","authorExternalChannelId":"UCold","authorName":{"simpleText":"OldUser"},"message":{"runs":[{"text":"Old backlog"}]}}}}},{"addChatItemAction":{"item":{"liveChatPaidMessageRenderer":{"id":"sc1","timestampUsec":"480000000","authorExternalChannelId":"UCdonor","authorName":{"simpleText":"Donor"},"purchaseAmountText":{"simpleText":"$10"},"message":{"runs":[{"text":"Hype!"}]}}}}}],"continuations":[{"timedContinuationData":{"continuation":"CONT_2","timeoutMs":100}}]}}}"""
-                            } else {
-                                """{"continuationContents":{"liveChatContinuation":{"actions":[{"addChatItemAction":{"item":{"liveChatTextMessageRenderer":{"id":"live2","timestampUsec":"501000000","authorExternalChannelId":"UCbanned","authorName":{"simpleText":"Troll"},"message":{"runs":[{"text":"Should be banned"}]}}}}},{"addChatItemAction":{"item":{"liveChatTextMessageRenderer":{"id":"live3","timestampUsec":"502000000","authorExternalChannelId":"UClive","authorName":{"simpleText":"LiveChatter"},"message":{"runs":[{"text":"Hello stream!"}]}}}}}],"continuations":[{"timedContinuationData":{"continuation":"CONT_3","timeoutMs":100}}]}}}"""
-                            }
-                            "HTTP/1.1 200 OK" to json
-                        }
-                        else -> "HTTP/1.1 404 Not Found" to """<html></html>"""
-                    }
-
-                    val bytes = body.toByteArray(Charsets.UTF_8)
-                    val out = sock.getOutputStream()
-                    out.write("$statusLine\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray())
-                    out.write(bytes)
-                    out.flush()
-                } finally {
-                    try { sock.close() } catch (_: Exception) {}
+                  ]
                 }
-            }
-        }
-        serverThread.isDaemon = true
-        serverThread.start()
+                """.trimIndent()
+            )
+        )
+        server.enqueue(
+            okhttp3.mockwebserver.MockResponse().setBody(
+                """
+                {
+                  "nextPageToken": "page-3",
+                  "pollingIntervalMillis": 100,
+                  "items": [
+                    {
+                      "id": "live2",
+                      "snippet": {
+                        "type": "textMessageEvent",
+                        "publishedAt": "1970-01-01T00:08:21Z",
+                        "hasDisplayContent": true,
+                        "displayMessage": "Should be banned"
+                      },
+                      "authorDetails": { "channelId": "UCbanned", "displayName": "Troll" }
+                    },
+                    {
+                      "id": "live3",
+                      "snippet": {
+                        "type": "textMessageEvent",
+                        "publishedAt": "1970-01-01T00:08:22Z",
+                        "hasDisplayContent": true,
+                        "displayMessage": "Hello stream!"
+                      },
+                      "authorDetails": { "channelId": "UClive", "displayName": "LiveChatter" }
+                    }
+                  ]
+                }
+                """.trimIndent()
+            )
+        )
+        server.start()
 
+        val api = com.babatts.overlay.capture.youtube.YouTubeLiveApi(
+            baseUrl = server.url("/").toString().trimEnd('/')
+        )
         val received = java.util.Collections.synchronizedList(mutableListOf<Pair<com.babatts.overlay.model.ChatMessage, Boolean>>())
         val resolvedIds = java.util.Collections.synchronizedList(mutableListOf<String>())
         val latch = java.util.concurrent.CountDownLatch(2)
@@ -717,16 +717,14 @@ class AudioAndQueueTest {
                     return authorId == "UCbanned"
                 }
             },
-            youtubeBaseUrl = "http://127.0.0.1:$port"
+            api = api,
+            tokenProvider = { com.babatts.overlay.capture.youtube.YouTubeAuthHelper.Silent.Token("tok-test") },
+            minPollIntervalMs = 50L
         )
 
         try {
-            poller.configure(
-                enabled = true,
-                channelId = "BabaIsLive",
-                chatMode = com.babatts.overlay.youtube.YouTubeMessageParser.CHAT_MODE_LIVE
-            )
-            assertTrue(latch.await(6, java.util.concurrent.TimeUnit.SECONDS))
+            poller.configure(enabled = true, channelId = "@BabaIsLive")
+            assertTrue(latch.await(5, java.util.concurrent.TimeUnit.SECONDS))
             assertTrue(resolvedIds.contains(expectedChannelId))
             assertEquals(2, received.size)
             assertEquals("Donor", received[0].first.author)
@@ -736,135 +734,102 @@ class AudioAndQueueTest {
             assertFalse(received[1].second)
         } finally {
             poller.shutdown()
-            server.close()
+            server.shutdown()
         }
     }
 
     @Test
-    fun testYouTubePollerUserFallback404ErrorAndOfflineNetworkHandling() {
-        val server = java.net.ServerSocket(0, 10, java.net.InetAddress.getByName("127.0.0.1"))
-        val port = server.localPort
-        val userChannelId = "UCuser999999999999999999"
-        val requestLog = java.util.Collections.synchronizedList(mutableListOf<String>())
+    fun testYouTubeDataApiPollerHandlesErrorsQuotaAuthAndOffline() {
+        val server = okhttp3.mockwebserver.MockWebServer()
+        // 1. Not found channel -> ERROR
+        server.enqueue(okhttp3.mockwebserver.MockResponse().setBody("""{"items":[]}"""))
+        server.enqueue(okhttp3.mockwebserver.MockResponse().setBody("""{"items":[]}"""))
+        // 2. Quota exceeded -> ERROR (stops immediately)
+        server.enqueue(
+            okhttp3.mockwebserver.MockResponse()
+                .setResponseCode(403)
+                .setBody("""{"error":{"errors":[{"reason":"quotaExceeded"}]}}""")
+        )
+        server.start()
 
-        val serverThread = Thread {
-            while (!server.isClosed) {
-                val sock = try { server.accept() } catch (_: Exception) { break }
-                try {
-                    val reqLine = sock.getInputStream().bufferedReader().readLine() ?: ""
-                    requestLog.add(reqLine)
-                    val (statusLine, body) = when {
-                        reqLine.contains("GET /@LegacyUser ") -> "HTTP/1.1 404 Not Found" to "<html></html>"
-                        reqLine.contains("GET /c/LegacyUser ") -> "HTTP/1.1 410 Gone" to "<html></html>"
-                        reqLine.contains("GET /user/LegacyUser ") -> {
-                            "HTTP/1.1 200 OK" to """<html><meta itemprop="identifier" content="$userChannelId"></html>"""
-                        }
-                        reqLine.contains("GET /channel/$userChannelId/live ") -> {
-                            // Offline channel page with VOD videoId
-                            "HTTP/1.1 200 OK" to """<html><link rel="canonical" href="https://www.youtube.com/channel/$userChannelId"><script>{"videoId":"dQw4w9WgXcQ"}</script></html>"""
-                        }
-                        else -> "HTTP/1.1 404 Not Found" to "<html></html>"
-                    }
-                    val bytes = body.toByteArray(Charsets.UTF_8)
-                    val out = sock.getOutputStream()
-                    out.write("$statusLine\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray())
-                    out.write(bytes)
-                    out.flush()
-                } finally {
-                    try { sock.close() } catch (_: Exception) {}
-                }
-            }
-        }
-        serverThread.isDaemon = true
-        serverThread.start()
+        val api = com.babatts.overlay.capture.youtube.YouTubeLiveApi(
+            baseUrl = server.url("/").toString().trimEnd('/')
+        )
 
+        val notFoundLatch = java.util.concurrent.CountDownLatch(1)
         val statuses = java.util.Collections.synchronizedList(mutableListOf<com.babatts.overlay.youtube.YouTubeChatPoller.Status>())
-        val offlineLatch = java.util.concurrent.CountDownLatch(1)
-        val errorLatch = java.util.concurrent.CountDownLatch(1)
         val poller = com.babatts.overlay.youtube.YouTubeChatPoller(
             listener = object : com.babatts.overlay.youtube.YouTubeChatPoller.Listener {
                 override fun onMessageReceived(message: com.babatts.overlay.model.ChatMessage, isPriority: Boolean) {}
                 override fun onStatusChanged(status: com.babatts.overlay.youtube.YouTubeChatPoller.Status) {
                     statuses.add(status)
-                    if (status.state == com.babatts.overlay.youtube.YouTubeChatPoller.State.OFFLINE) {
-                        offlineLatch.countDown()
-                    }
                     if (status.state == com.babatts.overlay.youtube.YouTubeChatPoller.State.ERROR &&
                         status.channelInput == "MissingUser404"
                     ) {
-                        errorLatch.countDown()
+                        notFoundLatch.countDown()
                     }
                 }
                 override fun isAuthorBanned(authorName: String, authorId: String?) = false
             },
-            youtubeBaseUrl = "http://127.0.0.1:$port"
+            api = api,
+            tokenProvider = { com.babatts.overlay.capture.youtube.YouTubeAuthHelper.Silent.Token("tok-1") },
+            minPollIntervalMs = 50L
         )
-
         try {
-            // 1. Bare username falls back /@ -> /c (410) -> /user (200), finds channel ID, then sees offline channel
-            poller.configure(true, "LegacyUser", com.babatts.overlay.youtube.YouTubeMessageParser.CHAT_MODE_LIVE)
-            assertTrue(offlineLatch.await(5, java.util.concurrent.TimeUnit.SECONDS))
-            val lastOffline = statuses.last { it.state == com.babatts.overlay.youtube.YouTubeChatPoller.State.OFFLINE }
-            assertEquals(userChannelId, lastOffline.resolvedChannelId)
-            assertEquals("LegacyUser", lastOffline.channelInput)
-            assertTrue(lastOffline.summary.contains("not live"))
+            poller.configure(true, "https://example.com/not-youtube")
+            assertTrue(statuses.any { it.state == com.babatts.overlay.youtube.YouTubeChatPoller.State.ERROR })
 
-            // 2. Switching username invalidates cache and all-404 lookup emits ERROR (and URL rejection works)
-            poller.configure(true, "https://youtu.be/dQw4w9WgXcQ", com.babatts.overlay.youtube.YouTubeMessageParser.CHAT_MODE_LIVE)
-            assertTrue(statuses.any { it.state == com.babatts.overlay.youtube.YouTubeChatPoller.State.ERROR && it.summary.contains("not a URL") })
+            poller.configure(true, "MissingUser404")
+            assertTrue(notFoundLatch.await(5, java.util.concurrent.TimeUnit.SECONDS))
 
-            poller.configure(true, "MissingUser404", com.babatts.overlay.youtube.YouTubeMessageParser.CHAT_MODE_LIVE)
-            assertTrue(errorLatch.await(5, java.util.concurrent.TimeUnit.SECONDS))
-            val notFoundStatus = statuses.last { it.state == com.babatts.overlay.youtube.YouTubeChatPoller.State.ERROR }
-            assertEquals("MissingUser404", notFoundStatus.channelInput)
-
-            // 3. Direct non-existent UC... Channel ID -> ERROR (no infinite retry)
-            val ucErrorLatch = java.util.concurrent.CountDownLatch(1)
-            val ucPoller = com.babatts.overlay.youtube.YouTubeChatPoller(
+            val quotaLatch = java.util.concurrent.CountDownLatch(1)
+            val quotaPoller = com.babatts.overlay.youtube.YouTubeChatPoller(
                 listener = object : com.babatts.overlay.youtube.YouTubeChatPoller.Listener {
                     override fun onMessageReceived(message: com.babatts.overlay.model.ChatMessage, isPriority: Boolean) {}
                     override fun onStatusChanged(status: com.babatts.overlay.youtube.YouTubeChatPoller.Status) {
-                        if (status.state == com.babatts.overlay.youtube.YouTubeChatPoller.State.ERROR) {
-                            ucErrorLatch.countDown()
+                        if (status.state == com.babatts.overlay.youtube.YouTubeChatPoller.State.ERROR &&
+                            status.summary.contains("quota", ignoreCase = true)
+                        ) {
+                            quotaLatch.countDown()
                         }
                     }
                     override fun isAuthorBanned(authorName: String, authorId: String?) = false
                 },
-                youtubeBaseUrl = "http://127.0.0.1:$port"
+                api = api,
+                tokenProvider = { com.babatts.overlay.capture.youtube.YouTubeAuthHelper.Silent.Token("tok-1") },
+                minPollIntervalMs = 50L
             )
             try {
-                ucPoller.configure(true, "UCmissing000000000000000", com.babatts.overlay.youtube.YouTubeMessageParser.CHAT_MODE_LIVE)
-                assertTrue(ucErrorLatch.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                quotaPoller.configure(true, "", isOwnChannel = true)
+                assertTrue(quotaLatch.await(5, java.util.concurrent.TimeUnit.SECONDS))
             } finally {
-                ucPoller.shutdown()
+                quotaPoller.shutdown()
             }
         } finally {
             poller.shutdown()
-            server.close()
+            server.shutdown()
         }
 
-        // 4. Network IOException during channel lookup -> ChannelLookupResult.NetworkError & poller OFFLINE
-        val deadServer = java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1"))
-        val closedPort = deadServer.localPort
-        deadServer.close()
-        val offlineNetLatch = java.util.concurrent.CountDownLatch(1)
-        val offlinePoller = com.babatts.overlay.youtube.YouTubeChatPoller(
+        // NeedsSignIn -> ERROR immediately
+        val authLatch = java.util.concurrent.CountDownLatch(1)
+        val authPoller = com.babatts.overlay.youtube.YouTubeChatPoller(
             listener = object : com.babatts.overlay.youtube.YouTubeChatPoller.Listener {
                 override fun onMessageReceived(message: com.babatts.overlay.model.ChatMessage, isPriority: Boolean) {}
                 override fun onStatusChanged(status: com.babatts.overlay.youtube.YouTubeChatPoller.Status) {
-                    if (status.state == com.babatts.overlay.youtube.YouTubeChatPoller.State.OFFLINE) {
-                        offlineNetLatch.countDown()
+                    if (status.state == com.babatts.overlay.youtube.YouTubeChatPoller.State.ERROR) {
+                        authLatch.countDown()
                     }
                 }
                 override fun isAuthorBanned(authorName: String, authorId: String?) = false
             },
-            youtubeBaseUrl = "http://127.0.0.1:$closedPort"
+            api = com.babatts.overlay.capture.youtube.YouTubeLiveApi(baseUrl = "http://127.0.0.1:1"),
+            tokenProvider = { com.babatts.overlay.capture.youtube.YouTubeAuthHelper.Silent.NeedsSignIn }
         )
         try {
-            offlinePoller.configure(true, "@SomeStream", com.babatts.overlay.youtube.YouTubeMessageParser.CHAT_MODE_LIVE)
-            assertTrue(offlineNetLatch.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            authPoller.configure(true, "@SomeStream")
+            assertTrue(authLatch.await(5, java.util.concurrent.TimeUnit.SECONDS))
         } finally {
-            offlinePoller.shutdown()
+            authPoller.shutdown()
         }
     }
 
@@ -1372,27 +1337,32 @@ class AudioAndQueueTest {
 
     @Test
     fun youtubeHandleAuthorsDropLeadingAt() {
-        fun author(renderer: String, raw: String): String? {
-            val action = org.json.JSONObject(
-                """{"addChatItemAction":{"item":{"$renderer":{"id":"m1",
-                "authorName":{"simpleText":"$raw"},"purchaseAmountText":{"simpleText":"5"},
-                "message":{"runs":[{"text":"hi"}]}}}}}"""
+        fun author(type: String, raw: String): String? {
+            val item = org.json.JSONObject(
+                """{"id":"m1","snippet":{"type":"$type","publishedAt":"2026-12-07T08:00:00Z",
+                "hasDisplayContent":true,"displayMessage":"hi",
+                "superChatDetails":{"amountDisplayString":"5","userComment":"hi"}},
+                "authorDetails":{"displayName":"$raw"}}"""
             )
-            return com.babatts.overlay.youtube.YouTubeMessageParser.parseChatAction(action)?.authorName
+            return com.babatts.overlay.youtube.YouTubeMessageParser.parseLiveChatMessage(item)?.authorName
         }
-        for (renderer in listOf("liveChatTextMessageRenderer", "liveChatPaidMessageRenderer")) {
-            assertEquals("babaonpc", author(renderer, "@babaonpc"))
-            assertEquals("babaonpc", author(renderer, " @@babaonpc "))
-            assertEquals("a@b", author(renderer, "a@b"))
-            assertEquals("Anonymous", author(renderer, "@"))
+        for (type in listOf("textMessageEvent", "superChatEvent")) {
+            assertEquals("babaonpc", author(type, "@babaonpc"))
+            assertEquals("babaonpc", author(type, " @@babaonpc "))
+            assertEquals("a@b", author(type, "a@b"))
+            assertEquals("Anonymous", author(type, "@"))
         }
     }
 
     @Test
-    fun ownVideoChatOpensDirectlyWithoutChannelAndKeepsRetryingOn404() {
+    fun ownVideoChatOpensDirectlyViaBroadcastEndpointAndKeepsRetryingWhenNotReady() {
         val server = okhttp3.mockwebserver.MockWebServer()
         server.enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(404))
+        server.enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(404))
         server.start()
+        val api = com.babatts.overlay.capture.youtube.YouTubeLiveApi(
+            baseUrl = server.url("/").toString().trimEnd('/')
+        )
         val states = java.util.Collections.synchronizedList(
             mutableListOf<com.babatts.overlay.youtube.YouTubeChatPoller.State>()
         )
@@ -1406,13 +1376,129 @@ class AudioAndQueueTest {
                 }
                 override fun isAuthorBanned(authorName: String, authorId: String?) = false
             },
-            youtubeBaseUrl = server.url("/").toString().trimEnd('/')
+            api = api,
+            tokenProvider = { com.babatts.overlay.capture.youtube.YouTubeAuthHelper.Silent.Token("tok-1") },
+            minPollIntervalMs = 50L
         )
         try {
-            poller.configure(enabled = true, channelId = "", chatMode = "live", videoId = "vid12345678")
+            poller.configure(enabled = true, channelId = "", videoId = "vid12345678", isOwnChannel = true)
             assertTrue(waiting.await(5, java.util.concurrent.TimeUnit.SECONDS))
-            assertEquals("/live_chat?v=vid12345678", server.takeRequest().path)
+            val req1 = server.takeRequest()
+            assertTrue(req1.path.orEmpty().startsWith("/liveBroadcasts?part=snippet%2Cstatus&id=vid12345678"))
             assertFalse(states.contains(com.babatts.overlay.youtube.YouTubeChatPoller.State.ERROR))
+        } finally {
+            poller.shutdown()
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun pollerRefreshesOn401RecoversPageTokenInvalidAndStopsOnAuthGenerationChange() {
+        val server = okhttp3.mockwebserver.MockWebServer()
+        // 1. Direct video lookup succeeds after 401 -> refresh -> 200
+        server.enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(401))
+        server.enqueue(
+            okhttp3.mockwebserver.MockResponse().setBody(
+                """{"items":[{"id":"vid12345678","snippet":{"title":"Live","liveBroadcastContent":"live"},"liveStreamingDetails":{"activeLiveChatId":"chat-1"}}]}"""
+            )
+        )
+        // 2. Initial chat poll (backlog message "DuplicateText" must not pollute SpamFilter)
+        server.enqueue(
+            okhttp3.mockwebserver.MockResponse().setBody(
+                """
+                {
+                  "nextPageToken": "tok-old",
+                  "pollingIntervalMillis": 50,
+                  "items": [
+                    {
+                      "id": "hist-1",
+                      "snippet": { "type": "textMessageEvent", "publishedAt": "1970-01-01T00:08:20Z", "displayMessage": "DuplicateText" },
+                      "authorDetails": { "channelId": "UCu1", "displayName": "User1" }
+                    }
+                  ]
+                }
+                """.trimIndent()
+            )
+        )
+        // 3. Second poll hits pageTokenInvalid -> poller clears token & retries
+        server.enqueue(
+            okhttp3.mockwebserver.MockResponse()
+                .setResponseCode(400)
+                .setBody("""{"error":{"errors":[{"reason":"pageTokenInvalid"}]}}""")
+        )
+        // 4. Recovered poll returns hist-1 again (blocked by watermark) + live DuplicateText (allowed!) + chatEndedEvent
+        server.enqueue(
+            okhttp3.mockwebserver.MockResponse().setBody(
+                """
+                {
+                  "nextPageToken": "tok-new",
+                  "pollingIntervalMillis": 50,
+                  "items": [
+                    {
+                      "id": "hist-again",
+                      "snippet": { "type": "textMessageEvent", "publishedAt": "1970-01-01T00:08:20Z", "displayMessage": "Old message" },
+                      "authorDetails": { "channelId": "UCu2", "displayName": "User2" }
+                    },
+                    {
+                      "id": "live-1",
+                      "snippet": { "type": "textMessageEvent", "publishedAt": "1970-01-01T00:08:25Z", "displayMessage": "DuplicateText" },
+                      "authorDetails": { "channelId": "UCu1", "displayName": "User1" }
+                    },
+                    {
+                      "id": "end-1",
+                      "snippet": { "type": "chatEndedEvent" }
+                    }
+                  ]
+                }
+                """.trimIndent()
+            )
+        )
+        server.start()
+
+        val api = com.babatts.overlay.capture.youtube.YouTubeLiveApi(
+            baseUrl = server.url("/").toString().trimEnd('/')
+        )
+        val received = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val offlineLatch = java.util.concurrent.CountDownLatch(1)
+        val authErrorLatch = java.util.concurrent.CountDownLatch(1)
+        val tokenCalls = java.util.concurrent.atomic.AtomicInteger(0)
+        val signedIn = java.util.concurrent.atomic.AtomicBoolean(true)
+
+        val poller = com.babatts.overlay.youtube.YouTubeChatPoller(
+            listener = object : com.babatts.overlay.youtube.YouTubeChatPoller.Listener {
+                override fun onMessageReceived(message: com.babatts.overlay.model.ChatMessage, isPriority: Boolean) {
+                    received.add(message.text)
+                }
+                override fun onStatusChanged(status: com.babatts.overlay.youtube.YouTubeChatPoller.Status) {
+                    if (status.state == com.babatts.overlay.youtube.YouTubeChatPoller.State.OFFLINE) {
+                        offlineLatch.countDown()
+                    } else if (status.state == com.babatts.overlay.youtube.YouTubeChatPoller.State.ERROR && !signedIn.get()) {
+                        authErrorLatch.countDown()
+                    }
+                }
+                override fun isAuthorBanned(authorName: String, authorId: String?) = false
+            },
+            api = api,
+            tokenProvider = { failed ->
+                if (!signedIn.get()) {
+                    com.babatts.overlay.capture.youtube.YouTubeAuthHelper.Silent.NeedsSignIn
+                } else if (failed == null && tokenCalls.getAndIncrement() == 0) {
+                    com.babatts.overlay.capture.youtube.YouTubeAuthHelper.Silent.Token("expired-tok")
+                } else {
+                    com.babatts.overlay.capture.youtube.YouTubeAuthHelper.Silent.Token("fresh-tok")
+                }
+            },
+            minPollIntervalMs = 50L
+        )
+        try {
+            poller.configure(enabled = true, channelId = "https://youtu.be/vid12345678", authGeneration = 1L)
+            assertTrue(offlineLatch.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals(listOf("DuplicateText"), received)
+
+            // Sign out bumps authGeneration to -1L -> must immediately transition to ERROR even for same channelId
+            signedIn.set(false)
+            poller.configure(enabled = true, channelId = "https://youtu.be/vid12345678", authGeneration = -1L)
+            assertTrue(authErrorLatch.await(5, java.util.concurrent.TimeUnit.SECONDS))
         } finally {
             poller.shutdown()
             server.shutdown()
@@ -1424,5 +1510,34 @@ class AudioAndQueueTest {
         val category = com.babatts.overlay.capture.BroadcastCategory.fromPref(null)
         assertEquals("28", category.id)
         assertEquals("Science & Technology", category.label)
+    }
+
+    @Test
+    fun bannedAuthorsExpireAfterThirtyDaysAndMigrateLegacyEntries() {
+        val now = 1_700_000_000_000L
+        val ttl = com.babatts.overlay.tts.BabaSpeechEngine.BAN_RETENTION_MS
+        assertEquals(30L * 24L * 60L * 60L * 1000L, ttl)
+
+        val raw = setOf(
+            "@LegacyUser",
+            "activeuser\t${now + 10_000L}",
+            "expireduser\t${now - 1L}"
+        )
+        val (decoded, needsPersist) = com.babatts.overlay.tts.BabaSpeechEngine.decodeBannedEntries(
+            rawEntries = raw,
+            normalize = { it.trim().removePrefix("@").lowercase() },
+            nowMs = now
+        )
+        assertTrue(needsPersist)
+        assertEquals(setOf("legacyuser", "activeuser"), decoded.keys)
+        assertEquals(now + ttl, decoded["legacyuser"])
+
+        val prunedEarly = com.babatts.overlay.tts.BabaSpeechEngine.pruneExpiredBans(decoded, now + 10_000L)
+        assertTrue(prunedEarly)
+        assertEquals(setOf("legacyuser"), decoded.keys)
+
+        val prunedAtTtl = com.babatts.overlay.tts.BabaSpeechEngine.pruneExpiredBans(decoded, now + ttl)
+        assertTrue(prunedAtTtl)
+        assertTrue(decoded.isEmpty())
     }
 }

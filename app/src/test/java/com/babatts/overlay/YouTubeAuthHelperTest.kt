@@ -239,7 +239,7 @@ class YouTubeAuthHelperTest {
         assertEquals(StreamKeyChatState.SAVED_CUSTOM, saved.state)
         assertEquals("@saved", saved.arg)
 
-        // Signed-out saved channel and blank/unapplied draft stay anchored on SAVED_CUSTOM.
+        // Signed-out saved channel still requires YouTube sign-in under official Data API v3.
         val signedOutSaved = MainActivity.resolveStreamKeyChatHint(
             chatEnabled = true,
             savedChannelInput = "@guest",
@@ -247,8 +247,7 @@ class YouTubeAuthHelperTest {
             signedIn = false,
             ownChannelTitle = ""
         )
-        assertEquals(StreamKeyChatState.SAVED_CUSTOM, signedOutSaved.state)
-        assertEquals("@guest", signedOutSaved.arg)
+        assertEquals(StreamKeyChatState.MISSING_CHANNEL, signedOutSaved.state)
 
         val own = MainActivity.resolveStreamKeyChatHint(
             chatEnabled = true,

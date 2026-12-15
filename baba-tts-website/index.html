@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Baba TTS — YouTube Live Chat TTS &amp; Mobile Streaming Overlay</title>
+    <meta name="description" content="Baba TTS is a native Android floating overlay and YouTube Live streaming companion that reads YouTube Live Chat aloud over mobile games." />
+    <link rel="canonical" href="https://babatts.pages.dev/" />
+    <!-- Google Search Console: paste your verification meta tag below (or add your google*.html file to this folder) -->
+    <!-- <meta name="google-site-verification" content="YOUR_VERIFICATION_CODE" /> -->
+    <link rel="icon" type="image/png" href="assets/baba-mascot.png" />
+    <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+    <a class="skip-link" href="#main-content">Skip to main content</a>
+
+    <header>
+        <a class="site-title" href="/">
+            <img src="assets/baba-mascot.png" alt="" width="40" height="40" />
+            <span>Baba TTS</span>
+        </a>
+        <nav aria-label="Primary">
+            <a href="/" aria-current="page">Home</a> ·
+            <a href="/privacy">Privacy Policy</a> ·
+            <a href="/terms">Terms of Service</a>
+        </nav>
+    </header>
+
+    <main id="main-content">
+        <h1>Hear Your YouTube Live Chat While Gaming</h1>
+        <p class="meta">Android app · <code>com.babatts.overlay</code></p>
+        <p>
+            Baba TTS is a native Android companion app for mobile streamers. It shows incoming YouTube Live Chat in a compact floating overlay and speaks messages aloud in real time without interrupting game touch controls.
+        </p>
+
+        <h2>Features</h2>
+        <ul>
+            <li><strong>Floating dark-glass HUD:</strong> Collapses to a small corner badge when idle and expands while speaking with word highlighting, swipe-to-skip, mute, and ban controls.</li>
+            <li><strong>YouTube Live Chat TTS:</strong> Reads live chat messages, Super Chats, Super Stickers, and membership events aloud using phone TTS or an optional user-supplied Microsoft Azure Speech key.</li>
+            <li><strong>Go Live &amp; screen recording:</strong> Stream gameplay directly to YouTube Live or save local recordings in <code>Movies/BabaTTS</code> with optional camera PiP, RNNoise mic filtering, and audio ducking.</li>
+        </ul>
+
+        <h2>Developer Channels &amp; Source</h2>
+        <ul>
+            <li><a href="https://www.youtube.com/channel/UCHEiIMMqN9LFoBHbnykg0KQ" rel="noopener noreferrer"><picture><source srcset="assets/youtube-logo.gif" media="(prefers-reduced-motion: no-preference)" /><img class="inline-icon" src="assets/youtube-logo-static.png" alt="" width="20" height="20" /></picture>BABA On PC</a> — YouTube channel</li>
+            <li><a href="https://www.youtube.com/channel/UCiz4lqlVpaB4PpK-1aecMgQ" rel="noopener noreferrer"><picture><source srcset="assets/youtube-logo.gif" media="(prefers-reduced-motion: no-preference)" /><img class="inline-icon" src="assets/youtube-logo-static.png" alt="" width="20" height="20" /></picture>baba<span lang="gu">જી</span></a> — YouTube channel</li>
+            <li><a href="https://github.com/drdixit/baba-tts-android" rel="noopener noreferrer"><picture><source srcset="assets/github-logo.gif" media="(prefers-reduced-motion: no-preference)" /><img class="inline-icon" src="assets/github-logo-static.png" alt="" width="20" height="20" /></picture>github.com/drdixit/baba-tts-android</a> — Android app source code &amp; issues</li>
+            <li>Support email: <a href="mailto:drdixit6@gmail.com">drdixit6@gmail.com</a></li>
+        </ul>
+
+        <h2>YouTube API Services Disclosure</h2>
+        <p>
+            Baba TTS uses <strong>YouTube API Services</strong> (scope <code>https://www.googleapis.com/auth/youtube</code>) only when you sign in and start streaming or chat reading:
+        </p>
+        <ul>
+            <li><strong>Channel sign-in:</strong> Reads your channel ID, title, handle, and avatar thumbnail, and resolves custom channels or live video links you enter.</li>
+            <li><strong>Live broadcast management:</strong> Lists, creates, binds, starts, and ends your YouTube Live broadcasts; creates and reads live streams (including reading stream ingestion details), updates your chosen broadcast category, and deletes unused broadcasts created by the app if cancelled before going live.</li>
+            <li><strong>Live chat reading:</strong> Discovers active broadcasts/streams (via <code>liveBroadcasts</code>, <code>channels</code>, <code>playlistItems</code>, <code>videos</code>, and rate-limited fallback <code>search</code>) and polls <code>liveChatMessages</code> to display the overlay and speak messages aloud.</li>
+        </ul>
+        <p>
+            Baba TTS has no backend server. You can clear saved YouTube login data and trigger token revocation anytime via <strong>Settings → Clear YouTube login</strong> in the app or in your <a href="https://myaccount.google.com/permissions" rel="noopener noreferrer">Google Account permissions</a>.
+        </p>
+    </main>
+
+    <footer>
+        <p>
+            Baba TTS ·
+            <a href="https://github.com/drdixit/baba-tts-android" rel="noopener noreferrer"><picture><source srcset="assets/github-logo.gif" media="(prefers-reduced-motion: no-preference)" /><img class="inline-icon" src="assets/github-logo-static.png" alt="" width="20" height="20" /></picture>GitHub</a> ·
+            <a href="https://www.youtube.com/channel/UCHEiIMMqN9LFoBHbnykg0KQ" rel="noopener noreferrer"><picture><source srcset="assets/youtube-logo.gif" media="(prefers-reduced-motion: no-preference)" /><img class="inline-icon" src="assets/youtube-logo-static.png" alt="" width="20" height="20" /></picture>BABA On PC</a> ·
+            <a href="https://www.youtube.com/channel/UCiz4lqlVpaB4PpK-1aecMgQ" rel="noopener noreferrer"><picture><source srcset="assets/youtube-logo.gif" media="(prefers-reduced-motion: no-preference)" /><img class="inline-icon" src="assets/youtube-logo-static.png" alt="" width="20" height="20" /></picture>baba<span lang="gu">જી</span></a>
+        </p>
+        <p>
+            <a href="/privacy">Privacy Policy</a> ·
+            <a href="/terms">Terms of Service</a> ·
+            <a href="mailto:drdixit6@gmail.com">drdixit6@gmail.com</a> ·
+            <a href="https://www.youtube.com/t/terms" rel="noopener noreferrer">YouTube Terms</a> ·
+            <a href="https://policies.google.com/privacy" rel="noopener noreferrer">Google Privacy Policy</a>
+        </p>
+    </footer>
+</body>
+</html>

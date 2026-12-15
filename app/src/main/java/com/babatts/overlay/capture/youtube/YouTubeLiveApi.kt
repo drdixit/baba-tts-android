@@ -33,6 +33,25 @@ data class YouTubeBroadcast(
     val title: String
 )
 
+data class YouTubeResolvedChannel(
+    val id: String,
+    val title: String,
+    val uploadsPlaylistId: String
+)
+
+data class YouTubeLiveVideoInfo(
+    val videoId: String,
+    val activeLiveChatId: String,
+    val title: String = ""
+)
+
+data class YouTubeLiveChatPage(
+    val items: JSONArray,
+    val nextPageToken: String?,
+    val pollingIntervalMillis: Long,
+    val offlineAt: String?
+)
+
 /** A broadcast that already exists on the channel. */
 data class YouTubeBroadcastInfo(
     val id: String,
@@ -559,6 +578,239 @@ class YouTubeLiveApi(
             .build()
 
         executeJson(request)
+    }
+
+    @Throws(YouTubeApiException::class)
+    fun resolveChannel(accessToken: String, input: String): YouTubeResolvedChannel? {
+        val clean = input.trim()
+        if (clean.isEmpty()) return null
+
+        fun queryBy(param: String, value: String): YouTubeResolvedChannel? {
+            val url = "$normalizedBaseUrl/channels".toHttpUrl().newBuilder()
+                .addQueryParameter("part", "id,snippet,contentDetails")
+                .addQueryParameter(param, value)
+                .build()
+            val json = try {
+                executeJson(
+                    Request.Builder().url(url).header("Authorization", "Bearer $accessToken").get().build()
+                )
+            } catch (e: YouTubeApiException) {
+                if (e.reason == YouTubeErrorReason.NOT_FOUND) return null
+                throw e
+            }
+            val item = json.optJSONArray("items")?.optJSONObject(0) ?: return null
+            val id = item.optString("id", "").trim()
+            if (id.isEmpty()) return null
+            val title = item.optJSONObject("snippet")?.optString("title", "")?.trim().orEmpty().ifEmpty { id }
+            val uploads = item.optJSONObject("contentDetails")
+                ?.optJSONObject("relatedPlaylists")
+                ?.optString("uploads", "")
+                ?.trim()
+                .orEmpty()
+            return YouTubeResolvedChannel(id = id, title = title, uploadsPlaylistId = uploads)
+        }
+
+        return when {
+            Regex("""^UC[a-zA-Z0-9_-]{22}$""").matches(clean) -> queryBy("id", clean)
+            clean.startsWith("@") -> {
+                val body = clean.drop(1).trim()
+                if (body.isEmpty()) null else queryBy("forHandle", "@$body")
+            }
+            else -> queryBy("forHandle", "@$clean") ?: queryBy("forUsername", clean)
+        }
+    }
+
+    @Throws(YouTubeApiException::class)
+    fun getBroadcastLiveChat(accessToken: String, broadcastId: String): YouTubeLiveVideoInfo? {
+        val cleanId = broadcastId.trim()
+        if (cleanId.isEmpty()) return null
+        val url = "$normalizedBaseUrl/liveBroadcasts".toHttpUrl().newBuilder()
+            .addQueryParameter("part", "snippet,status")
+            .addQueryParameter("id", cleanId)
+            .build()
+        val json = try {
+            executeJson(
+                Request.Builder().url(url).header("Authorization", "Bearer $accessToken").get().build()
+            )
+        } catch (e: YouTubeApiException) {
+            if (e.reason == YouTubeErrorReason.NOT_FOUND) return null
+            throw e
+        }
+        val item = json.optJSONArray("items")?.optJSONObject(0) ?: return null
+        return parseBroadcastLiveChat(item)
+    }
+
+    @Throws(YouTubeApiException::class)
+    fun findOwnActiveBroadcastChat(accessToken: String): YouTubeLiveVideoInfo? {
+        val url = "$normalizedBaseUrl/liveBroadcasts".toHttpUrl().newBuilder()
+            .addQueryParameter("part", "snippet,status")
+            .addQueryParameter("broadcastStatus", "active")
+            .addQueryParameter("maxResults", "5")
+            .build()
+        val json = executeJson(
+            Request.Builder().url(url).header("Authorization", "Bearer $accessToken").get().build()
+        )
+        val items = json.optJSONArray("items") ?: return null
+        for (i in 0 until items.length()) {
+            val item = items.optJSONObject(i) ?: continue
+            parseBroadcastLiveChat(item)?.let { return it }
+        }
+        return null
+    }
+
+    private fun parseBroadcastLiveChat(item: JSONObject): YouTubeLiveVideoInfo? {
+        val id = item.optString("id", "").trim()
+        if (id.isEmpty()) return null
+        val lifeCycle = item.optJSONObject("status")?.optString("lifeCycleStatus", "").orEmpty()
+        if (lifeCycle in setOf("complete", "revoked")) return null
+        val snippet = item.optJSONObject("snippet") ?: return null
+        val chatId = if (snippet.isNull("liveChatId")) "" else snippet.optString("liveChatId", "").trim()
+        if (chatId.isEmpty()) return null
+        val title = if (snippet.isNull("title")) "" else snippet.optString("title", "").trim()
+        return YouTubeLiveVideoInfo(videoId = id, activeLiveChatId = chatId, title = title)
+    }
+
+    @Throws(YouTubeApiException::class)
+    fun getVideoLiveChat(accessToken: String, videoId: String): YouTubeLiveVideoInfo? {
+        val cleanId = videoId.trim()
+        if (cleanId.isEmpty()) return null
+        return fetchVideosLiveChat(accessToken, listOf(cleanId), requireLiveBroadcastContent = false)
+    }
+
+    @Throws(YouTubeApiException::class)
+    fun findChannelActiveLiveChat(
+        accessToken: String,
+        channelId: String,
+        uploadsPlaylistId: String? = null,
+        allowSearchFallback: Boolean = false,
+        onSearchExecuted: (() -> Unit)? = null
+    ): YouTubeLiveVideoInfo? {
+        val cleanChannelId = channelId.trim()
+        if (cleanChannelId.isEmpty()) return null
+
+        val playlistId = uploadsPlaylistId?.trim()?.takeIf { it.isNotEmpty() }
+            ?: if (cleanChannelId.startsWith("UC") && cleanChannelId.length == 24) {
+                "UU" + cleanChannelId.drop(2)
+            } else {
+                null
+            }
+
+        if (playlistId != null) {
+            val playlistIds = listPlaylistVideoIds(accessToken, playlistId, maxResults = 15)
+            if (playlistIds.isNotEmpty()) {
+                fetchVideosLiveChat(accessToken, playlistIds, requireLiveBroadcastContent = true)?.let { return it }
+            }
+        }
+
+        if (!allowSearchFallback) return null
+
+        val searchUrl = "$normalizedBaseUrl/search".toHttpUrl().newBuilder()
+            .addQueryParameter("part", "id")
+            .addQueryParameter("channelId", cleanChannelId)
+            .addQueryParameter("eventType", "live")
+            .addQueryParameter("type", "video")
+            .addQueryParameter("maxResults", "3")
+            .build()
+        val searchJson = executeJson(
+            Request.Builder().url(searchUrl).header("Authorization", "Bearer $accessToken").get().build()
+        )
+        onSearchExecuted?.invoke()
+        val searchItems = searchJson.optJSONArray("items") ?: return null
+        val liveIds = ArrayList<String>(searchItems.length())
+        for (i in 0 until searchItems.length()) {
+            val vid = searchItems.optJSONObject(i)?.optJSONObject("id")?.optString("videoId", "")?.trim().orEmpty()
+            if (vid.isNotEmpty()) liveIds += vid
+        }
+        if (liveIds.isEmpty()) return null
+        return fetchVideosLiveChat(accessToken, liveIds, requireLiveBroadcastContent = true)
+    }
+
+    private fun listPlaylistVideoIds(accessToken: String, playlistId: String, maxResults: Int): List<String> {
+        val url = "$normalizedBaseUrl/playlistItems".toHttpUrl().newBuilder()
+            .addQueryParameter("part", "contentDetails")
+            .addQueryParameter("playlistId", playlistId)
+            .addQueryParameter("maxResults", maxResults.toString())
+            .build()
+        val json = try {
+            executeJson(
+                Request.Builder().url(url).header("Authorization", "Bearer $accessToken").get().build()
+            )
+        } catch (e: YouTubeApiException) {
+            if (e.reason == YouTubeErrorReason.NOT_FOUND) return emptyList()
+            throw e
+        }
+        val items = json.optJSONArray("items") ?: return emptyList()
+        val ids = ArrayList<String>(items.length())
+        for (i in 0 until items.length()) {
+            val vid = items.optJSONObject(i)
+                ?.optJSONObject("contentDetails")
+                ?.optString("videoId", "")
+                ?.trim()
+                .orEmpty()
+            if (vid.isNotEmpty()) ids += vid
+        }
+        return ids
+    }
+
+    private fun fetchVideosLiveChat(
+        accessToken: String,
+        videoIds: List<String>,
+        requireLiveBroadcastContent: Boolean
+    ): YouTubeLiveVideoInfo? {
+        if (videoIds.isEmpty()) return null
+        val url = "$normalizedBaseUrl/videos".toHttpUrl().newBuilder()
+            .addQueryParameter("part", "snippet,liveStreamingDetails")
+            .addQueryParameter("id", videoIds.distinct().take(50).joinToString(","))
+            .build()
+        val json = executeJson(
+            Request.Builder().url(url).header("Authorization", "Bearer $accessToken").get().build()
+        )
+        val items = json.optJSONArray("items") ?: return null
+        for (i in 0 until items.length()) {
+            val item = items.optJSONObject(i) ?: continue
+            val vid = item.optString("id", "").trim()
+            if (vid.isEmpty()) continue
+            val snippet = item.optJSONObject("snippet")
+            val liveContent = snippet?.optString("liveBroadcastContent", "").orEmpty()
+            if (requireLiveBroadcastContent && liveContent != "live") continue
+            val details = item.optJSONObject("liveStreamingDetails") ?: continue
+            val chatId = if (details.isNull("activeLiveChatId")) "" else details.optString("activeLiveChatId", "").trim()
+            if (chatId.isEmpty()) continue
+            val ended = if (details.isNull("actualEndTime")) "" else details.optString("actualEndTime", "").trim()
+            if (ended.isNotEmpty()) continue
+            val title = if (snippet == null || snippet.isNull("title")) "" else snippet.optString("title", "").trim()
+            return YouTubeLiveVideoInfo(videoId = vid, activeLiveChatId = chatId, title = title)
+        }
+        return null
+    }
+
+    @Throws(YouTubeApiException::class)
+    fun listLiveChatMessages(
+        accessToken: String,
+        liveChatId: String,
+        pageToken: String? = null
+    ): YouTubeLiveChatPage {
+        val url = "$normalizedBaseUrl/liveChat/messages".toHttpUrl().newBuilder()
+            .addQueryParameter("liveChatId", liveChatId)
+            .addQueryParameter("part", "id,snippet,authorDetails")
+            .addQueryParameter("maxResults", "200")
+            .apply {
+                if (!pageToken.isNullOrBlank()) addQueryParameter("pageToken", pageToken)
+            }
+            .build()
+        val json = executeJson(
+            Request.Builder().url(url).header("Authorization", "Bearer $accessToken").get().build()
+        )
+        val items = json.optJSONArray("items") ?: JSONArray()
+        val next = if (json.isNull("nextPageToken")) null else json.optString("nextPageToken", "").trim().ifEmpty { null }
+        val pollingMs = json.optLong("pollingIntervalMillis", 5000L).coerceAtLeast(1000L)
+        val offlineAt = if (json.isNull("offlineAt")) null else json.optString("offlineAt", "").trim().ifEmpty { null }
+        return YouTubeLiveChatPage(
+            items = items,
+            nextPageToken = next,
+            pollingIntervalMillis = pollingMs,
+            offlineAt = offlineAt
+        )
     }
 
     /**

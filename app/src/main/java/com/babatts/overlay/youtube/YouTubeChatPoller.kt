@@ -1,13 +1,12 @@
 package com.babatts.overlay.youtube
 
 import android.util.Log
+import com.babatts.overlay.capture.youtube.YouTubeApiException
+import com.babatts.overlay.capture.youtube.YouTubeAuthHelper
+import com.babatts.overlay.capture.youtube.YouTubeErrorReason
+import com.babatts.overlay.capture.youtube.YouTubeLiveApi
+import com.babatts.overlay.capture.youtube.YouTubeResolvedChannel
 import com.babatts.overlay.model.ChatMessage
-import okhttp3.Call
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONObject
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -16,12 +15,19 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Background YouTube Live Chat poller using YouTube's public live chat InnerTube endpoint
- * (no OAuth or YouTube Data API key required), mirroring `src/youtube.rs`.
+ * Background YouTube Live Chat poller using the official YouTube Data API v3
+ * (`liveBroadcasts`, `channels`, `playlistItems`, `videos`, and `liveChatMessages.list`)
+ * authenticated via the user's OAuth 2.0 session.
  */
 class YouTubeChatPoller(
     private val listener: Listener,
-    private val youtubeBaseUrl: String = "https://www.youtube.com"
+    private val api: YouTubeLiveApi = YouTubeLiveApi(),
+    private val tokenProvider: (failedTokenToClear: String?) -> YouTubeAuthHelper.Silent = {
+        YouTubeAuthHelper.Silent.NeedsSignIn
+    },
+    private val minPollIntervalMs: Long = MIN_POLL_INTERVAL_MS,
+    private val searchCooldownMs: Long = SEARCH_FALLBACK_COOLDOWN_MS,
+    private val nowMsProvider: () -> Long = { System.currentTimeMillis() }
 ) {
 
     interface Listener {
@@ -49,101 +55,86 @@ class YouTubeChatPoller(
     data class Config(
         val enabled: Boolean,
         val channelId: String,
-        val chatMode: String,
-        /** Read this video's chat directly instead of finding the channel's public live stream. */
-        val videoId: String? = null
+        /** Read this broadcast's chat directly (needed for unlisted/private own streams). */
+        val videoId: String? = null,
+        val isOwnChannel: Boolean = false,
+        val authGeneration: Long = 0L
     )
 
     sealed class ChannelLookupResult {
         data class Success(val channelId: String) : ChannelLookupResult()
         data class NotFound(val message: String) : ChannelLookupResult()
+        data class AuthRequired(val message: String) : ChannelLookupResult()
         data class NetworkError(val message: String) : ChannelLookupResult()
     }
 
     companion object {
         private const val TAG = "YouTubeChatPoller"
         private const val OWN_CHAT_RETRY_MS = 10_000L
-        private const val OWN_CHAT_WAITING = "Waiting for your stream's chat. Private streams can't be read."
-        private const val USER_AGENT =
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
-
-        internal fun rewriteUrlForBase(url: String, youtubeBaseUrl: String): String {
-            return if (youtubeBaseUrl != "https://www.youtube.com" && url.startsWith("https://www.youtube.com")) {
-                youtubeBaseUrl.trimEnd('/') + url.removePrefix("https://www.youtube.com")
-            } else {
-                url
-            }
-        }
+        private const val MIN_POLL_INTERVAL_MS = 5_000L
+        private const val SEARCH_FALLBACK_COOLDOWN_MS = 15L * 60_000L
+        private const val OWN_CHAT_WAITING = "Waiting for your stream's chat…"
 
         fun lookupChannelId(
-            client: OkHttpClient,
-            youtubeBaseUrl: String,
-            input: String,
-            onCallCreated: ((Call) -> Unit)? = null,
-            onCallFinished: ((Call) -> Unit)? = null,
-            isCancelled: (() -> Boolean)? = null
+            api: YouTubeLiveApi,
+            tokenProvider: (failedTokenToClear: String?) -> YouTubeAuthHelper.Silent,
+            input: String
         ): ChannelLookupResult {
             val rawInput = input.trim()
             if (rawInput.isEmpty() || YouTubeMessageParser.looksLikeUrlInput(rawInput)) {
-                return ChannelLookupResult.NotFound("Invalid YouTube username or Channel ID")
+                return ChannelLookupResult.NotFound("Enter a @handle, Channel ID, or YouTube video URL")
             }
             if (YouTubeMessageParser.isCanonicalChannelId(rawInput)) {
                 return ChannelLookupResult.Success(rawInput)
             }
 
-            val lookupUrls = YouTubeMessageParser.buildChannelLookupUrls(rawInput)
-            if (lookupUrls.isEmpty()) {
-                return ChannelLookupResult.NotFound("Invalid YouTube username or Channel ID")
+            val initialToken = when (val silent = tokenProvider(null)) {
+                is YouTubeAuthHelper.Silent.Token -> silent.accessToken
+                YouTubeAuthHelper.Silent.NeedsSignIn -> {
+                    return ChannelLookupResult.AuthRequired("Sign in with YouTube to look up channels")
+                }
+                YouTubeAuthHelper.Silent.NetworkError -> {
+                    return ChannelLookupResult.NetworkError(YouTubeAuthHelper.MSG_NETWORK)
+                }
+                is YouTubeAuthHelper.Silent.Failed -> {
+                    return ChannelLookupResult.AuthRequired(silent.message)
+                }
             }
 
-            for (url in lookupUrls) {
-                if (isCancelled?.invoke() == true) {
-                    return ChannelLookupResult.NetworkError("Lookup cancelled")
-                }
-                val req = Request.Builder()
-                    .url(rewriteUrlForBase(url, youtubeBaseUrl))
-                    .header("User-Agent", USER_AGENT)
-                    .header("Accept-Language", "en-US,en;q=0.9")
-                    .get()
-                    .build()
-                val call = client.newCall(req)
-                onCallCreated?.invoke(call)
-                try {
-                    call.execute().use { resp ->
-                        if (resp.code == 404 || resp.code == 410) {
-                            return@use
-                        }
-                        if (!resp.isSuccessful) {
-                            return ChannelLookupResult.NetworkError("HTTP ${resp.code}")
-                        }
-                        val html = resp.body?.string().orEmpty()
-                        if (isCancelled?.invoke() == true) {
-                            return ChannelLookupResult.NetworkError("Lookup cancelled")
-                        }
-                        val extracted = YouTubeMessageParser.extractChannelIdFromHtml(html)
-                        if (extracted != null) {
-                            return ChannelLookupResult.Success(extracted)
-                        }
+            return try {
+                val (resolved, _) = api.executeWithAuthRetry(
+                    initialToken = initialToken,
+                    refreshTokenSilently = { failed ->
+                        (tokenProvider(failed) as? YouTubeAuthHelper.Silent.Token)?.accessToken
                     }
-                } catch (e: IOException) {
-                    return ChannelLookupResult.NetworkError(e.message ?: "Network error")
-                } finally {
-                    onCallFinished?.invoke(call)
+                ) { token ->
+                    api.resolveChannel(token, rawInput)
+                }
+                if (resolved != null) {
+                    ChannelLookupResult.Success(resolved.id)
+                } else {
+                    ChannelLookupResult.NotFound("Channel not found for \"$rawInput\" — check @handle or Channel ID")
+                }
+            } catch (e: YouTubeApiException) {
+                when (e.reason) {
+                    YouTubeErrorReason.UNAUTHORIZED,
+                    YouTubeErrorReason.INSUFFICIENT_PERMISSIONS -> {
+                        ChannelLookupResult.AuthRequired(e.message)
+                    }
+                    YouTubeErrorReason.NOT_FOUND -> {
+                        ChannelLookupResult.NotFound("Channel not found for \"$rawInput\" — check @handle or Channel ID")
+                    }
+                    else -> ChannelLookupResult.NetworkError(e.message)
                 }
             }
-            return ChannelLookupResult.NotFound("Channel not found for \"$rawInput\" — check username")
         }
     }
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .writeTimeout(10, TimeUnit.SECONDS)
-        .build()
-
-    private class NonRetryableHttpException(val code: Int) : IllegalStateException("HTTP $code")
     private class ChannelNotFoundException(message: String) : IllegalStateException(message)
+    private class ChannelOfflineException(message: String) : IllegalStateException(message)
+    private class AuthRequiredException(message: String) : IllegalStateException(message)
+    private class QuotaExceededException(message: String) : IllegalStateException(message)
+    private class FatalApiException(message: String) : IllegalStateException(message)
 
     private val lifecycleLock = Any()
     private val statusLock = Any()
@@ -152,10 +143,9 @@ class YouTubeChatPoller(
     private val configVersion = AtomicLong(0L)
     private val workerGeneration = AtomicLong(0L)
     private val currentConfig = AtomicReference(
-        Config(enabled = false, channelId = "", chatMode = YouTubeMessageParser.CHAT_MODE_LIVE)
+        Config(enabled = false, channelId = "")
     )
-    private val activeCall = AtomicReference<Call?>(null)
-    private val resolvedCache = AtomicReference<Pair<String, String>?>(null)
+    private val resolvedCache = AtomicReference<Pair<String, YouTubeResolvedChannel>?>(null)
 
     private val seenCache = YouTubeMessageParser.SeenMessageCache()
     private val spamFilter = YouTubeMessageParser.SpamFilter()
@@ -164,18 +154,24 @@ class YouTubeChatPoller(
     private var activeVideoId: String? = null
     @Volatile
     private var workerThread: Thread? = null
+    @Volatile
+    private var lastSearchChannel: String? = null
+    @Volatile
+    private var lastSearchAtMs: Long = 0L
 
-    fun configure(enabled: Boolean, channelId: String, chatMode: String, videoId: String? = null) {
-        val normalizedMode = if (chatMode.equals(YouTubeMessageParser.CHAT_MODE_TOP, ignoreCase = true)) {
-            YouTubeMessageParser.CHAT_MODE_TOP
-        } else {
-            YouTubeMessageParser.CHAT_MODE_LIVE
-        }
+    fun configure(
+        enabled: Boolean,
+        channelId: String,
+        videoId: String? = null,
+        isOwnChannel: Boolean = false,
+        authGeneration: Long = 0L
+    ) {
         val next = Config(
             enabled = enabled,
             channelId = channelId.trim(),
-            chatMode = normalizedMode,
-            videoId = videoId?.trim()?.takeIf { it.isNotEmpty() }
+            videoId = videoId?.trim()?.takeIf { it.isNotEmpty() },
+            isOwnChannel = isOwnChannel,
+            authGeneration = authGeneration
         )
 
         if (!next.enabled) {
@@ -189,17 +185,20 @@ class YouTubeChatPoller(
             return
         }
 
-        if (next.channelId.isEmpty() && next.videoId == null) {
+        if (!next.isOwnChannel && next.channelId.isEmpty() && next.videoId == null) {
             synchronized(lifecycleLock) {
                 currentConfig.set(next)
                 configVersion.incrementAndGet()
             }
             stop()
-            emitGlobalStatus(State.ERROR, "Enter a YouTube username, @handle, or Channel ID")
+            emitGlobalStatus(State.ERROR, "Sign in with YouTube to read live chat")
             return
         }
 
-        if (YouTubeMessageParser.looksLikeUrlInput(next.channelId)) {
+        if (next.channelId.isNotEmpty() &&
+            YouTubeMessageParser.looksLikeUrlInput(next.channelId) &&
+            YouTubeMessageParser.extractVideoIdFromUrl(next.channelId) == null
+        ) {
             synchronized(lifecycleLock) {
                 currentConfig.set(next)
                 configVersion.incrementAndGet()
@@ -207,7 +206,7 @@ class YouTubeChatPoller(
             stop()
             emitGlobalStatus(
                 State.ERROR,
-                "Enter a username, @handle, or Channel ID (not a URL)",
+                "Enter a @handle, Channel ID, or YouTube video URL",
                 channelInput = next.channelId
             )
             return
@@ -219,9 +218,10 @@ class YouTubeChatPoller(
             configChanged = prev != next
             if (configChanged) {
                 configVersion.incrementAndGet()
-                activeCall.getAndSet(null)?.cancel()
                 if (prev.channelId != next.channelId) {
                     resolvedCache.set(null)
+                    lastSearchChannel = null
+                    lastSearchAtMs = 0L
                 }
             }
             if (running.compareAndSet(false, true) || workerThread == null || workerThread?.isAlive != true) {
@@ -243,13 +243,13 @@ class YouTubeChatPoller(
             running.set(false)
             configVersion.incrementAndGet()
             workerGeneration.incrementAndGet()
-            activeCall.getAndSet(null)?.cancel()
-            client.dispatcher.cancelAll()
             prevThread = workerThread
             workerThread = null
             activeVideoId = null
             activeWatermarkUsec.set(0L)
             resolvedCache.set(null)
+            lastSearchChannel = null
+            lastSearchAtMs = 0L
             seenCache.clear()
             spamFilter.clear()
         }
@@ -270,9 +270,6 @@ class YouTubeChatPoller(
 
     fun shutdown() {
         stop()
-        // Closing a TLS socket writes to the network, which the main thread may not do.
-        Thread { client.connectionPool.evictAll() }.start()
-        client.dispatcher.executorService.shutdown()
     }
 
     private fun startWorkerLocked(workerGen: Long) {
@@ -290,8 +287,14 @@ class YouTubeChatPoller(
             configVersion.get() == expectedVersion
     }
 
-    private fun getCachedChannelIdFor(channelInput: String): String? {
-        if (YouTubeMessageParser.isCanonicalChannelId(channelInput)) return channelInput
+    private fun getCachedChannelFor(channelInput: String): YouTubeResolvedChannel? {
+        if (YouTubeMessageParser.isCanonicalChannelId(channelInput)) {
+            return YouTubeResolvedChannel(
+                id = channelInput,
+                title = channelInput,
+                uploadsPlaylistId = "UU" + channelInput.drop(2)
+            )
+        }
         val pair = resolvedCache.get() ?: return null
         return pair.second.takeIf { pair.first == channelInput }
     }
@@ -369,6 +372,68 @@ class YouTubeChatPoller(
         sleepInterruptibly(OWN_CHAT_RETRY_MS, ver, workerGen)
     }
 
+    private fun obtainToken(failedTokenToClear: String? = null): String {
+        return when (val silent = tokenProvider(failedTokenToClear)) {
+            is YouTubeAuthHelper.Silent.Token -> silent.accessToken
+            YouTubeAuthHelper.Silent.NeedsSignIn -> {
+                throw AuthRequiredException("Sign in with YouTube to read live chat")
+            }
+            YouTubeAuthHelper.Silent.NetworkError -> {
+                throw IOException(YouTubeAuthHelper.MSG_NETWORK)
+            }
+            is YouTubeAuthHelper.Silent.Failed -> {
+                throw AuthRequiredException(silent.message)
+            }
+        }
+    }
+
+    private fun <T> callWithAuth(
+        fatalNonRetryableClientErrors: Boolean = true,
+        block: (token: String) -> T
+    ): T {
+        val token = obtainToken()
+        return try {
+            val (result, _) = api.executeWithAuthRetry(
+                initialToken = token,
+                refreshTokenSilently = { failed ->
+                    when (val refreshed = tokenProvider(failed)) {
+                        is YouTubeAuthHelper.Silent.Token -> refreshed.accessToken
+                        YouTubeAuthHelper.Silent.NetworkError -> {
+                            throw IOException(YouTubeAuthHelper.MSG_NETWORK)
+                        }
+                        YouTubeAuthHelper.Silent.NeedsSignIn -> null
+                        is YouTubeAuthHelper.Silent.Failed -> null
+                    }
+                },
+                block = block
+            )
+            result
+        } catch (e: YouTubeApiException) {
+            when (e.reason) {
+                YouTubeErrorReason.UNAUTHORIZED,
+                YouTubeErrorReason.INSUFFICIENT_PERMISSIONS -> {
+                    throw AuthRequiredException(e.message)
+                }
+                YouTubeErrorReason.QUOTA_EXCEEDED -> {
+                    throw QuotaExceededException(e.message)
+                }
+                YouTubeErrorReason.NETWORK -> {
+                    throw IOException(e.message, e)
+                }
+                YouTubeErrorReason.LIVE_STREAMING_NOT_ENABLED -> {
+                    throw FatalApiException(e.message)
+                }
+                YouTubeErrorReason.API_ERROR -> {
+                    if (fatalNonRetryableClientErrors && e.httpCode in 400..499) {
+                        throw FatalApiException(e.message)
+                    }
+                    throw e
+                }
+                else -> throw e
+            }
+        }
+    }
+
     private fun runLoop(workerGen: Long) {
         var offlineAttempts = 0
         try {
@@ -384,17 +449,17 @@ class YouTubeChatPoller(
                     break
                 }
 
-                val initialResolved = getCachedChannelIdFor(cfg.channelId)
+                val initialResolved = getCachedChannelFor(cfg.channelId)?.id
                 emitSessionStatus(
                     ver,
                     workerGen,
                     State.CONNECTING,
-                    if (cfg.videoId != null) {
-                        "Opening your stream's chat…"
-                    } else if (initialResolved != null) {
-                        "Checking active YouTube stream…"
-                    } else {
-                        "Fetching channel ID for ${cfg.channelId}…"
+                    when {
+                        cfg.videoId != null -> "Opening your stream's chat…"
+                        cfg.isOwnChannel -> "Checking your active YouTube stream…"
+                        YouTubeMessageParser.extractVideoIdFromUrl(cfg.channelId) != null -> "Opening stream chat…"
+                        initialResolved != null -> "Checking active YouTube stream…"
+                        else -> "Finding channel ${cfg.channelId}…"
                     },
                     resolvedChannelId = initialResolved,
                     channelInput = cfg.channelId
@@ -403,7 +468,7 @@ class YouTubeChatPoller(
                 val delaySec = try {
                     pollStreamSession(cfg, ver, workerGen)
                     offlineAttempts = 0
-                    val chId = getCachedChannelIdFor(cfg.channelId)
+                    val chId = getCachedChannelFor(cfg.channelId)?.id
                     emitSessionStatus(
                         ver,
                         workerGen,
@@ -413,46 +478,65 @@ class YouTubeChatPoller(
                         channelInput = cfg.channelId
                     )
                     30L
+                } catch (e: AuthRequiredException) {
+                    emitSessionStatus(
+                        ver,
+                        workerGen,
+                        State.ERROR,
+                        e.message ?: "Sign in with YouTube to read live chat",
+                        channelInput = cfg.channelId
+                    )
+                    break
+                } catch (e: QuotaExceededException) {
+                    emitSessionStatus(
+                        ver,
+                        workerGen,
+                        State.ERROR,
+                        e.message ?: "YouTube API daily quota exceeded.",
+                        resolvedChannelId = getCachedChannelFor(cfg.channelId)?.id,
+                        channelInput = cfg.channelId
+                    )
+                    break
                 } catch (e: ChannelNotFoundException) {
                     emitSessionStatus(
                         ver,
                         workerGen,
                         State.ERROR,
-                        e.message ?: "Channel not found — check username",
+                        e.message ?: "Channel not found — check @handle or Channel ID",
                         channelInput = cfg.channelId
                     )
                     break
-                } catch (e: NonRetryableHttpException) {
+                } catch (e: FatalApiException) {
+                    emitSessionStatus(
+                        ver,
+                        workerGen,
+                        State.ERROR,
+                        e.message ?: "YouTube API request failed",
+                        resolvedChannelId = getCachedChannelFor(cfg.channelId)?.id,
+                        channelInput = cfg.channelId
+                    )
+                    break
+                } catch (e: ChannelOfflineException) {
                     if (cfg.videoId != null) {
-                        // A broadcast that was just created can 404 for a moment.
                         waitForOwnChat(cfg, ver, workerGen)
                         continue
                     }
-                    if (e.code == 404 || e.code == 410) {
-                        if (isSessionActive(ver, workerGen)) {
-                            val currentCached = resolvedCache.get()
-                            if (currentCached?.first == cfg.channelId) {
-                                resolvedCache.compareAndSet(currentCached, null)
-                            }
-                        }
-                        emitSessionStatus(
-                            ver,
-                            workerGen,
-                            State.ERROR,
-                            "Channel not found — check Channel ID (HTTP ${e.code})",
-                            channelInput = cfg.channelId
-                        )
-                    } else {
-                        emitSessionStatus(
-                            ver,
-                            workerGen,
-                            State.ERROR,
-                            "YouTube rejected request (HTTP ${e.code})",
-                            resolvedChannelId = getCachedChannelIdFor(cfg.channelId),
-                            channelInput = cfg.channelId
-                        )
+                    offlineAttempts++
+                    val backoff = when (offlineAttempts) {
+                        1 -> 15L
+                        2 -> 30L
+                        else -> 60L
                     }
-                    break
+                    val msg = e.message ?: "Channel is not live right now"
+                    emitSessionStatus(
+                        ver,
+                        workerGen,
+                        State.OFFLINE,
+                        "$msg · retry in ${backoff}s",
+                        resolvedChannelId = getCachedChannelFor(cfg.channelId)?.id,
+                        channelInput = cfg.channelId
+                    )
+                    backoff
                 } catch (e: IOException) {
                     if (!isSessionActive(ver, workerGen)) continue
                     offlineAttempts++
@@ -468,7 +552,7 @@ class YouTubeChatPoller(
                         workerGen,
                         State.OFFLINE,
                         "$msg · retry in ${backoff}s",
-                        resolvedChannelId = getCachedChannelIdFor(cfg.channelId),
+                        resolvedChannelId = getCachedChannelFor(cfg.channelId)?.id,
                         channelInput = cfg.channelId
                     )
                     backoff
@@ -491,7 +575,7 @@ class YouTubeChatPoller(
                         workerGen,
                         State.OFFLINE,
                         "$msg · retry in ${backoff}s",
-                        resolvedChannelId = getCachedChannelIdFor(cfg.channelId),
+                        resolvedChannelId = getCachedChannelFor(cfg.channelId)?.id,
                         channelInput = cfg.channelId
                     )
                     backoff
@@ -513,223 +597,168 @@ class YouTubeChatPoller(
         }
     }
 
-    private fun fetchText(url: String): String {
-        val req = Request.Builder()
-            .url(rewriteUrlForBase(url, youtubeBaseUrl))
-            .header("User-Agent", USER_AGENT)
-            .header("Accept-Language", "en-US,en;q=0.9")
-            .get()
-            .build()
-        val call = client.newCall(req)
-        activeCall.set(call)
-        try {
-            call.execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    if (resp.code in listOf(400, 401, 403, 404, 410)) {
-                        throw NonRetryableHttpException(resp.code)
-                    }
-                    throw IllegalStateException("HTTP ${resp.code}")
-                }
-                return resp.body?.string().orEmpty()
-            }
-        } finally {
-            activeCall.compareAndSet(call, null)
-        }
-    }
-
-    private fun postJson(url: String, body: JSONObject): JSONObject {
-        val req = Request.Builder()
-            .url(rewriteUrlForBase(url, youtubeBaseUrl))
-            .header("User-Agent", USER_AGENT)
-            .header("Accept-Language", "en-US,en;q=0.9")
-            .post(body.toString().toRequestBody(JSON_MEDIA_TYPE))
-            .build()
-        val call = client.newCall(req)
-        activeCall.set(call)
-        try {
-            call.execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    if (resp.code in listOf(400, 401, 403, 404, 410)) {
-                        throw NonRetryableHttpException(resp.code)
-                    }
-                    throw IllegalStateException("HTTP ${resp.code}")
-                }
-                val raw = resp.body?.string().orEmpty()
-                return if (raw.isNotEmpty()) JSONObject(raw) else JSONObject()
-            }
-        } finally {
-            activeCall.compareAndSet(call, null)
-        }
-    }
-
-    private fun resolveChannelId(cfg: Config, expectedVersion: Long, expectedWorkerGen: Long): String {
+    private fun resolveChannel(cfg: Config, expectedVersion: Long, expectedWorkerGen: Long): YouTubeResolvedChannel {
         val rawInput = cfg.channelId.trim()
-        getCachedChannelIdFor(rawInput)?.let { cached ->
-            resolvedCache.compareAndSet(null, rawInput to cached)
+        getCachedChannelFor(rawInput)?.let { cached ->
+            synchronized(lifecycleLock) {
+                if (isSessionActive(expectedVersion, expectedWorkerGen)) {
+                    resolvedCache.compareAndSet(null, rawInput to cached)
+                }
+            }
             return cached
         }
-
-        val result = lookupChannelId(
-            client = client,
-            youtubeBaseUrl = youtubeBaseUrl,
-            input = rawInput,
-            onCallCreated = { call -> activeCall.set(call) },
-            onCallFinished = { call -> activeCall.compareAndSet(call, null) },
-            isCancelled = { !isSessionActive(expectedVersion, expectedWorkerGen) }
-        )
-
-        if (!isSessionActive(expectedVersion, expectedWorkerGen)) {
-            throw InterruptedException()
-        }
-
-        return when (result) {
-            is ChannelLookupResult.Success -> {
-                if (isSessionActive(expectedVersion, expectedWorkerGen)) {
-                    resolvedCache.set(rawInput to result.channelId)
-                }
-                result.channelId
+        val resolved = callWithAuth { token ->
+            api.resolveChannel(token, rawInput)
+        } ?: throw ChannelNotFoundException("Channel not found for \"$rawInput\" — check @handle or Channel ID")
+        synchronized(lifecycleLock) {
+            if (isSessionActive(expectedVersion, expectedWorkerGen)) {
+                resolvedCache.set(rawInput to resolved)
             }
-            is ChannelLookupResult.NotFound -> throw ChannelNotFoundException(result.message)
-            is ChannelLookupResult.NetworkError -> throw IOException(result.message)
         }
-    }
-
-    private fun resolveVideoId(
-        channelId: String,
-        expectedVersion: Long,
-        expectedWorkerGen: Long
-    ): Pair<String, String> {
-        if (!isSessionActive(expectedVersion, expectedWorkerGen)) {
-            throw InterruptedException()
-        }
-        val channelUrl = YouTubeMessageParser.buildCanonicalChannelLiveUrl(channelId)
-        val html = fetchText(channelUrl)
-        val vid = YouTubeMessageParser.extractVideoIdFromHtml(html)
-            ?: throw IllegalStateException("Channel is not live right now")
-        return vid to html
+        return resolved
     }
 
     private fun pollStreamSession(cfg: Config, expectedVersion: Long, expectedWorkerGen: Long) {
         val resolvedChannelId: String?
-        val videoId: String
-        val channelHtml: String
-        if (cfg.videoId != null) {
-            resolvedChannelId = null
-            videoId = cfg.videoId
-            channelHtml = ""
-        } else {
-            resolvedChannelId = resolveChannelId(cfg, expectedVersion, expectedWorkerGen)
+        val liveInfo = when {
+            cfg.videoId != null -> {
+                resolvedChannelId = null
+                callWithAuth { token ->
+                    api.getBroadcastLiveChat(token, cfg.videoId)
+                        ?: api.getVideoLiveChat(token, cfg.videoId)
+                } ?: throw ChannelOfflineException(OWN_CHAT_WAITING)
+            }
+            cfg.isOwnChannel -> {
+                resolvedChannelId = null
+                callWithAuth { token ->
+                    api.findOwnActiveBroadcastChat(token)
+                } ?: throw ChannelOfflineException("Channel is not live right now")
+            }
+            else -> {
+                val directVideoId = YouTubeMessageParser.extractVideoIdFromUrl(cfg.channelId)
+                if (directVideoId != null) {
+                    resolvedChannelId = null
+                    callWithAuth { token ->
+                        api.getVideoLiveChat(token, directVideoId)
+                    } ?: throw ChannelOfflineException("Stream is not live right now")
+                } else {
+                    val channel = resolveChannel(cfg, expectedVersion, expectedWorkerGen)
+                    resolvedChannelId = channel.id
+                    if (!isSessionActive(expectedVersion, expectedWorkerGen)) return
+
+                    emitSessionStatus(
+                        expectedVersion,
+                        expectedWorkerGen,
+                        State.CONNECTING,
+                        "Channel ${channel.id} · checking live stream…",
+                        resolvedChannelId = resolvedChannelId,
+                        channelInput = cfg.channelId
+                    )
+                    val nowMs = nowMsProvider()
+                    val allowSearch = lastSearchChannel != channel.id ||
+                        lastSearchAtMs == 0L ||
+                        (nowMs - lastSearchAtMs) >= searchCooldownMs
+                    callWithAuth { token ->
+                        api.findChannelActiveLiveChat(
+                            accessToken = token,
+                            channelId = channel.id,
+                            uploadsPlaylistId = channel.uploadsPlaylistId,
+                            allowSearchFallback = allowSearch,
+                            onSearchExecuted = {
+                                if (isSessionActive(expectedVersion, expectedWorkerGen)) {
+                                    lastSearchChannel = channel.id
+                                    lastSearchAtMs = nowMsProvider()
+                                }
+                            }
+                        )
+                    } ?: throw ChannelOfflineException("Channel is not live right now")
+                }
+            }
+        }
+
+        val videoId = liveInfo.videoId
+        val liveChatId = liveInfo.activeLiveChatId
+        synchronized(lifecycleLock) {
             if (!isSessionActive(expectedVersion, expectedWorkerGen)) return
-
-            emitSessionStatus(
-                expectedVersion,
-                expectedWorkerGen,
-                State.CONNECTING,
-                "Channel $resolvedChannelId · checking live stream…",
-                resolvedChannelId = resolvedChannelId,
-                channelInput = cfg.channelId
-            )
-            val resolved = resolveVideoId(resolvedChannelId, expectedVersion, expectedWorkerGen)
-            videoId = resolved.first
-            channelHtml = resolved.second
-        }
-        if (!isSessionActive(expectedVersion, expectedWorkerGen)) return
-
-        if (activeVideoId != videoId) {
-            activeVideoId = videoId
-            activeWatermarkUsec.set(0L)
-            seenCache.clear()
-            spamFilter.clear()
+            if (activeVideoId != videoId) {
+                activeVideoId = videoId
+                activeWatermarkUsec.set(0L)
+                seenCache.clear()
+                spamFilter.clear()
+            }
         }
 
-        val chatHtml = fetchText("$youtubeBaseUrl/live_chat?v=$videoId")
-        if (!isSessionActive(expectedVersion, expectedWorkerGen)) return
-
-        val apiKey = YouTubeMessageParser.extractInnertubeApiKey(chatHtml)
-            ?: YouTubeMessageParser.extractInnertubeApiKey(channelHtml)
-            ?: throw IllegalStateException("YouTube chat API key missing")
-
-        val initialData = YouTubeMessageParser.extractYtInitialData(chatHtml)
-            ?: YouTubeMessageParser.extractYtInitialData(channelHtml)
-
-        var continuation = YouTubeMessageParser.extractContinuationToken(
-            initialData,
-            cfg.chatMode,
-            chatHtml
-        ) ?: YouTubeMessageParser.extractContinuationToken(
-            null,
-            cfg.chatMode,
-            channelHtml
-        ) ?: throw IllegalStateException("Live chat unavailable for $videoId")
-
-        val modeLabel = if (cfg.chatMode == YouTubeMessageParser.CHAT_MODE_TOP) "Top Chat" else "Live Chat"
         var deliveredCount = 0
         emitSessionStatus(
             expectedVersion,
             expectedWorkerGen,
             State.CONNECTED,
-            "Connected ($videoId • $modeLabel)",
+            "Connected ($videoId)",
             videoId = videoId,
             resolvedChannelId = resolvedChannelId,
             channelInput = cfg.channelId
         )
 
-        var missingTokenRetries = 0
+        var nextPageToken: String? = null
         var consecutivePollErrors = 0
         var isInitialPoll = true
 
         while (isSessionActive(expectedVersion, expectedWorkerGen)) {
-            val endpoint = "$youtubeBaseUrl/youtubei/v1/live_chat/get_live_chat?key=$apiKey"
-            val payload = JSONObject().apply {
-                put(
-                    "context",
-                    JSONObject().put(
-                        "client",
-                        JSONObject()
-                            .put("clientName", "WEB")
-                            .put("clientVersion", "2.20240101.00.00")
-                    )
-                )
-                put("continuation", continuation)
-            }
-
-            val json = try {
-                val res = postJson(endpoint, payload)
+            val page = try {
+                val res = callWithAuth(fatalNonRetryableClientErrors = false) { token ->
+                    api.listLiveChatMessages(token, liveChatId, nextPageToken)
+                }
                 consecutivePollErrors = 0
                 res
-            } catch (e: NonRetryableHttpException) {
+            } catch (e: AuthRequiredException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (e: QuotaExceededException) {
+                throw e
+            } catch (e: IOException) {
                 if (!isSessionActive(expectedVersion, expectedWorkerGen)) return
                 consecutivePollErrors++
-                Log.w(TAG, "YouTube poll request failed ($consecutivePollErrors/3): ${e.message}")
-                if (consecutivePollErrors >= 3) {
-                    throw e
-                }
+                Log.w(TAG, "YouTube poll failed ($consecutivePollErrors/3): ${e.message}")
+                if (consecutivePollErrors >= 3) throw e
                 if (!sleepInterruptibly(5000L, expectedVersion, expectedWorkerGen)) break
                 continue
+            } catch (e: YouTubeApiException) {
+                when {
+                    e.apiReason == "pageTokenInvalid" -> {
+                        nextPageToken = null
+                        isInitialPoll = true
+                        if (!sleepInterruptibly(minPollIntervalMs, expectedVersion, expectedWorkerGen)) break
+                        continue
+                    }
+                    e.reason == YouTubeErrorReason.NOT_FOUND ||
+                        e.apiReason in setOf("liveChatEnded", "liveChatDisabled", "liveChatNotFound") -> {
+                        break
+                    }
+                    e.httpCode >= 500 || e.httpCode == 0 -> {
+                        if (!isSessionActive(expectedVersion, expectedWorkerGen)) return
+                        consecutivePollErrors++
+                        if (consecutivePollErrors >= 3) throw IOException(e.message, e)
+                        if (!sleepInterruptibly(5000L, expectedVersion, expectedWorkerGen)) break
+                        continue
+                    }
+                    else -> throw FatalApiException(e.message)
+                }
             }
 
             if (!isSessionActive(expectedVersion, expectedWorkerGen)) return
 
-            val liveChatContinuation = json
-                .optJSONObject("continuationContents")
-                ?.optJSONObject("liveChatContinuation")
-
-            val actions = liveChatContinuation?.optJSONArray("actions")
-            if (actions != null) {
+            var chatEnded = false
+            val items = page.items
+            if (items.length() > 0) {
                 val currentWatermark = activeWatermarkUsec.get()
                 val isColdStart = isInitialPoll && currentWatermark == 0L
 
                 if (isColdStart) {
                     var maxBatchTime = 0L
-                    for (i in 0 until actions.length()) {
-                        val act = actions.optJSONObject(i) ?: continue
-                        val item = act.optJSONObject("addChatItemAction")?.optJSONObject("item") ?: continue
-                        val renderer = item.optJSONObject("liveChatTextMessageRenderer")
-                            ?: item.optJSONObject("liveChatPaidMessageRenderer")
-                            ?: continue
-                        val ts = YouTubeMessageParser.parseTimestampUsec(renderer)
+                    for (i in 0 until items.length()) {
+                        val item = items.optJSONObject(i) ?: continue
+                        val ts = YouTubeMessageParser.parsePublishedAtUsec(
+                            item.optJSONObject("snippet")?.optString("publishedAt", "")
+                        )
                         if (ts > maxBatchTime) maxBatchTime = ts
                     }
                     val fallbackNowUsec = System.currentTimeMillis() * 1000L
@@ -739,17 +768,17 @@ class YouTubeChatPoller(
 
                 val watermark = activeWatermarkUsec.get()
                 val deliveredBeforeBatch = deliveredCount
-                for (i in 0 until actions.length()) {
+                for (i in 0 until items.length()) {
                     if (!isSessionActive(expectedVersion, expectedWorkerGen)) return
-                    val act = actions.optJSONObject(i) ?: continue
-                    val parsed = YouTubeMessageParser.parseChatAction(act) ?: continue
+                    val item = items.optJSONObject(i) ?: continue
+                    if (YouTubeMessageParser.isChatEndedEvent(item)) {
+                        chatEnded = true
+                        continue
+                    }
+                    val parsed = YouTubeMessageParser.parseLiveChatMessage(item) ?: continue
 
                     if (!seenCache.insert(parsed.msgId)) continue
                     if (listener.isAuthorBanned(parsed.authorName, parsed.authorId)) continue
-                    if (!parsed.isSuperchat) {
-                        val userKey = parsed.authorId ?: parsed.authorName
-                        if (spamFilter.isSpam(userKey, parsed.text)) continue
-                    }
 
                     val classification = YouTubeMessageParser.classifyMessage(
                         timestampUsec = parsed.timestampUsec,
@@ -769,6 +798,10 @@ class YouTubeChatPoller(
                     }
 
                     if (classification == YouTubeMessageParser.Classification.QUEUED) {
+                        if (!parsed.isSuperchat) {
+                            val userKey = parsed.authorId ?: parsed.authorName
+                            if (spamFilter.isSpam(userKey, parsed.text)) continue
+                        }
                         if (!isSessionActive(expectedVersion, expectedWorkerGen)) return
                         val msgId = parsed.msgId.ifEmpty { "yt-${UUID.randomUUID()}" }
                         val chatMsg = ChatMessage(
@@ -782,7 +815,6 @@ class YouTubeChatPoller(
                         deliveredCount++
                     }
                 }
-                // One status update per poll batch, not per message: each one is a broadcast.
                 if (deliveredCount != deliveredBeforeBatch &&
                     isSessionActive(expectedVersion, expectedWorkerGen)
                 ) {
@@ -790,7 +822,7 @@ class YouTubeChatPoller(
                         expectedVersion,
                         expectedWorkerGen,
                         State.CONNECTED,
-                        "Live ($videoId • $modeLabel • $deliveredCount spoken)",
+                        "Live ($videoId • $deliveredCount spoken)",
                         videoId = videoId,
                         resolvedChannelId = resolvedChannelId,
                         channelInput = cfg.channelId
@@ -802,32 +834,16 @@ class YouTubeChatPoller(
                 isInitialPoll = false
             }
 
-            val nextContObj = liveChatContinuation?.optJSONArray("continuations")?.optJSONObject(0)
-            val nextNode = nextContObj?.optJSONObject("invalidationContinuationData")
-                ?: nextContObj?.optJSONObject("timedContinuationData")
-
-            if (nextNode != null) {
-                val nextToken = if (nextNode.isNull("continuation")) "" else nextNode.optString("continuation", "")
-                if (nextToken.isNotEmpty()) {
-                    continuation = nextToken
-                    missingTokenRetries = 0
-                } else if (missingTokenRetries < 3) {
-                    missingTokenRetries++
-                    if (!sleepInterruptibly(3000L, expectedVersion, expectedWorkerGen)) break
-                    continue
-                } else {
-                    break
-                }
-
-                val timeoutMs = nextNode.optLong("timeoutMs", 3000L).coerceIn(1000L, 5000L)
-                if (!sleepInterruptibly(timeoutMs, expectedVersion, expectedWorkerGen)) break
-            } else if (missingTokenRetries < 3) {
-                missingTokenRetries++
-                if (!sleepInterruptibly(3000L, expectedVersion, expectedWorkerGen)) break
-                continue
-            } else {
+            if (chatEnded || !page.offlineAt.isNullOrEmpty()) {
                 break
             }
+
+            if (!page.nextPageToken.isNullOrEmpty()) {
+                nextPageToken = page.nextPageToken
+            }
+
+            val delayMs = maxOf(page.pollingIntervalMillis, minPollIntervalMs)
+            if (!sleepInterruptibly(delayMs, expectedVersion, expectedWorkerGen)) break
         }
     }
 }

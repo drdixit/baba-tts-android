@@ -8,6 +8,8 @@ import android.util.Log
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import com.babatts.overlay.capture.AndroidKeyStoreStreamKeyCipher
+import com.babatts.overlay.capture.ScreenCaptureManager
+import com.babatts.overlay.ui.YouTubeChannelSheet
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -229,7 +231,12 @@ object YouTubeAuthHelper {
         synchronized(stateLock) {
             val p = prefs(context)
             if (gen == generation && p.getString(PREF_REFRESH_TOKEN, null) == encrypted) {
+                generation++
+                cachedToken = null
+                cachedExpiresAt = 0L
                 p.edit { remove(PREF_REFRESH_TOKEN) }
+                ScreenCaptureManager.clearYouTubeSignIn(context)
+                YouTubeChannelSheet.clearAvatarCache(context)
             }
         }
     }

@@ -1,45 +1,25 @@
 package com.babatts.overlay.youtube
 
-import org.json.JSONArray
 import com.babatts.overlay.model.ChatMessage
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
-import java.net.URLEncoder
+import java.time.Instant
 import java.util.Locale
 
 /**
- * Pure YouTube Live Chat HTML/InnerTube JSON parser, backlog classifier, deduplication cache,
- * and lightweight spam filter matching the desktop Rust implementation (`src/youtube.rs`, `src/spam_filter.rs`).
+ * Pure YouTube Data API v3 Live Chat JSON parser, backlog classifier, deduplication cache,
+ * and lightweight spam filter matching the desktop Rust implementation (`src/spam_filter.rs`).
  */
 object YouTubeMessageParser {
 
     const val SUPERCHAT_GRACE_WINDOW_USEC: Long = 60_000_000L
     const val DEFAULT_SEEN_CACHE_CAPACITY: Int = 2000
-    const val CHAT_MODE_LIVE = "live"
-    const val CHAT_MODE_TOP = "top"
     private const val ASCII_PUNCTUATION = "!\"#\$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
     private const val GIBBERISH_MIN_LEN = 12
 
-    private val CANONICAL_VIDEO_REGEX = Regex(
-        """<link\s+rel="canonical"\s+href="https://www\.youtube\.com/watch\?v=([a-zA-Z0-9_-]{11})""""
-    )
-    private val CANONICAL_CHANNEL_PAGE_REGEX = Regex(
-        """<link\s+rel="canonical"\s+href="https://www\.youtube\.com/channel/UC[a-zA-Z0-9_-]{22}""""
-    )
     private val CHANNEL_ID_REGEX = Regex("""^UC[a-zA-Z0-9_-]{22}$""")
-    private val CANONICAL_CHANNEL_LINK_REGEX = Regex(
-        """<link\s+rel="canonical"\s+href="https://www\.youtube\.com/channel/(UC[a-zA-Z0-9_-]{22})""""
-    )
-    private val META_CHANNEL_ID_FORWARD_REGEX = Regex(
-        """<meta\b[^>]*\bitemprop="(?:identifier|channelId)"[^>]*\bcontent="(UC[a-zA-Z0-9_-]{22})""""
-    )
-    private val META_CHANNEL_ID_REVERSE_REGEX = Regex(
-        """<meta\b[^>]*\bcontent="(UC[a-zA-Z0-9_-]{22})"[^>]*\bitemprop="(?:identifier|channelId)""""
-    )
-    private val EXTERNAL_CHANNEL_ID_REGEX = Regex(""""externalId"\s*:\s*"(UC[a-zA-Z0-9_-]{22})"""")
-    private val RSS_CHANNEL_ID_REGEX = Regex("""channel_id=(UC[a-zA-Z0-9_-]{22})""")
-    private val VIDEO_ID_JSON_REGEX = Regex(""""videoId":"([a-zA-Z0-9_-]{11})"""")
-    private val INNERTUBE_KEY_REGEX = Regex(""""INNERTUBE_API_KEY":"([^"]+)"""")
-    private val CONTINUATION_FALLBACK_REGEX = Regex(""""continuation":"([^"]+)"""")
+    private val VIDEO_ID_REGEX = Regex("""^[a-zA-Z0-9_-]{11}$""")
+    private val SHORTCODE_REGEX = Regex(""":[a-z0-9_+-]+:""")
 
     data class ParsedChatAction(
         val msgId: String,
@@ -284,219 +264,35 @@ object YouTubeMessageParser {
             trimmed.contains('/')
     }
 
-    private fun encodePathSegment(segment: String): String {
-        return URLEncoder.encode(segment, "UTF-8").replace("+", "%20")
-    }
-
     /**
-     * Builds ordered YouTube channel page URLs to resolve a username or `@handle` into a canonical `UC...` ID.
+     * Extracts an 11-character YouTube video ID from a `watch?v=`, `youtu.be/`, or `/live/` URL,
+     * or returns null if [input] is not a recognized YouTube video URL.
      */
-    fun buildChannelLookupUrls(channelInput: String?): List<String> {
-        val trimmed = channelInput?.trim().orEmpty()
-        if (trimmed.isEmpty() || isCanonicalChannelId(trimmed) || looksLikeUrlInput(trimmed)) {
-            return emptyList()
-        }
-        return if (trimmed.startsWith("@")) {
-            val handleBody = trimmed.drop(1).trim()
-            if (handleBody.isEmpty()) {
-                emptyList()
-            } else {
-                listOf("https://www.youtube.com/@${encodePathSegment(handleBody)}")
-            }
+    fun extractVideoIdFromUrl(input: String?): String? {
+        val trimmed = input?.trim().orEmpty()
+        if (trimmed.isEmpty() || !looksLikeUrlInput(trimmed)) return null
+        val withScheme = if (trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true)
+        ) {
+            trimmed
         } else {
-            val encoded = encodePathSegment(trimmed)
-            listOf(
-                "https://www.youtube.com/@$encoded",
-                "https://www.youtube.com/c/$encoded",
-                "https://www.youtube.com/user/$encoded"
-            )
+            "https://$trimmed"
         }
-    }
-
-    /**
-     * Builds the canonical `/channel/UC.../live` URL from a resolved YouTube channel ID.
-     */
-    fun buildCanonicalChannelLiveUrl(channelId: String): String {
-        return "https://www.youtube.com/channel/${channelId.trim()}/live"
-    }
-
-    /**
-     * Extracts the canonical `UC...` YouTube channel ID from a channel HTML page using
-     * authoritative page-owner metadata only (ignoring unrelated sidebar channels).
-     */
-    fun extractChannelIdFromHtml(html: String): String? {
-        CANONICAL_CHANNEL_LINK_REGEX.find(html)?.groupValues?.getOrNull(1)?.let { return it }
-        META_CHANNEL_ID_FORWARD_REGEX.find(html)?.groupValues?.getOrNull(1)?.let { return it }
-        META_CHANNEL_ID_REVERSE_REGEX.find(html)?.groupValues?.getOrNull(1)?.let { return it }
-        EXTERNAL_CHANNEL_ID_REGEX.find(html)?.groupValues?.getOrNull(1)?.let { return it }
-        RSS_CHANNEL_ID_REGEX.find(html)?.groupValues?.getOrNull(1)?.let { return it }
-        return null
-    }
-
-    /**
-     * Extracts the active live stream `videoId` from `/channel/UC.../live` HTML.
-     * Avoids matching trailers or VODs on offline channel pages.
-     */
-    fun extractVideoIdFromHtml(html: String): String? {
-        CANONICAL_VIDEO_REGEX.find(html)?.groupValues?.getOrNull(1)?.let { return it }
-        if (CANONICAL_CHANNEL_PAGE_REGEX.containsMatchIn(html)) {
-            return null
-        }
-        val hasLiveIndicator = html.contains("\"isLive\":true") ||
-            html.contains("\"isLiveNow\":true") ||
-            html.contains("liveStreamabilityRenderer")
-        if (hasLiveIndicator) {
-            VIDEO_ID_JSON_REGEX.find(html)?.groupValues?.getOrNull(1)?.let { return it }
-        }
-        return null
-    }
-
-    fun extractInnertubeApiKey(html: String): String? {
-        return INNERTUBE_KEY_REGEX.find(html)?.groupValues?.getOrNull(1)
-    }
-
-    fun extractYtInitialData(html: String): JSONObject? {
-        val markers = listOf(
-            """window["ytInitialData"] = """,
-            "var ytInitialData = ",
-            "ytInitialData = "
-        )
-        var jsonStart = -1
-        for (marker in markers) {
-            val idx = html.indexOf(marker)
-            if (idx >= 0) {
-                jsonStart = idx + marker.length
-                break
+        val url = withScheme.toHttpUrlOrNull() ?: return null
+        val host = url.host.lowercase(Locale.ROOT).removePrefix("www.").removePrefix("m.")
+        val candidate = when {
+            host == "youtu.be" -> url.pathSegments.firstOrNull()
+            host == "youtube.com" || host == "music.youtube.com" -> {
+                url.queryParameter("v")
+                    ?: url.pathSegments.takeIf { it.size >= 2 && it[0] in setOf("live", "shorts", "embed") }?.get(1)
             }
-        }
-        if (jsonStart < 0) return null
-
-        val remaining = html.substring(jsonStart).trimStart()
-        val jsonStr = extractBalancedJsonObject(remaining) ?: run {
-            // Ordered priority fallback matching src/youtube.rs (never min-index across ';')
-            val endIdx = listOf(";</script>", "</script>", ";\n", ";")
-                .firstNotNullOfOrNull { marker -> remaining.indexOf(marker).takeIf { it > 0 } }
-                ?: remaining.length
-            remaining.substring(0, endIdx).trim()
-        }
-        return try {
-            JSONObject(jsonStr)
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun extractBalancedJsonObject(text: String): String? {
-        if (!text.startsWith("{")) return null
-        var depth = 0
-        var inString = false
-        var escaped = false
-        for (i in text.indices) {
-            val ch = text[i]
-            if (inString) {
-                if (escaped) {
-                    escaped = false
-                } else if (ch == '\\') {
-                    escaped = true
-                } else if (ch == '"') {
-                    inString = false
-                }
-                continue
-            }
-            when (ch) {
-                '"' -> inString = true
-                '{' -> depth++
-                '}' -> {
-                    depth--
-                    if (depth == 0) {
-                        return text.substring(0, i + 1)
-                    }
-                }
-            }
-        }
-        return null
+            else -> null
+        }?.trim()
+        return candidate?.takeIf { VIDEO_ID_REGEX.matches(it) }
     }
 
     private fun JSONObject.optNonNullString(key: String): String {
         return if (isNull(key)) "" else optString(key, "")
-    }
-
-    fun extractContinuationToken(
-        data: JSONObject?,
-        chatMode: String,
-        fallbackHtml: String = ""
-    ): String? {
-        if (data != null) {
-            val lcr = data.optJSONObject("contents")?.optJSONObject("liveChatRenderer")
-                ?: data.optJSONObject("contents")
-                    ?.optJSONObject("twoColumnWatchNextResults")
-                    ?.optJSONObject("conversationBar")
-                    ?.optJSONObject("liveChatRenderer")
-                ?: data.optJSONObject("liveChatRenderer")
-
-            if (lcr != null) {
-                val isTopMode = chatMode.equals(CHAT_MODE_TOP, ignoreCase = true)
-                val subMenuItems = lcr.optJSONObject("header")
-                    ?.optJSONObject("liveChatHeaderRenderer")
-                    ?.optJSONObject("viewSelector")
-                    ?.optJSONObject("sortFilterSubMenuRenderer")
-                    ?.optJSONArray("subMenuItems")
-
-                if (subMenuItems != null && subMenuItems.length() > 0) {
-                    val targetTitle = if (isTopMode) "top chat" else "live chat"
-                    for (i in 0 until subMenuItems.length()) {
-                        val item = subMenuItems.optJSONObject(i) ?: continue
-                        val title = item.optNonNullString("title")
-                        if (title.equals(targetTitle, ignoreCase = true)) {
-                            extractReloadContinuation(item)?.let { return it }
-                        }
-                    }
-                    if (isTopMode) {
-                        subMenuItems.optJSONObject(0)?.let { item ->
-                            extractReloadContinuation(item)?.let { return it }
-                        }
-                    } else {
-                        for (i in 0 until subMenuItems.length()) {
-                            val item = subMenuItems.optJSONObject(i) ?: continue
-                            if (!item.optBoolean("selected", false)) {
-                                extractReloadContinuation(item)?.let { return it }
-                            }
-                        }
-                        if (subMenuItems.length() >= 2) {
-                            subMenuItems.optJSONObject(1)?.let { item ->
-                                extractReloadContinuation(item)?.let { return it }
-                            }
-                        }
-                    }
-                }
-
-                val continuations = lcr.optJSONArray("continuations")
-                if (continuations != null && continuations.length() > 0) {
-                    val first = continuations.optJSONObject(0)
-                    if (first != null) {
-                        val token = first.optJSONObject("reloadContinuationData")?.optNonNullString("continuation")
-                            ?.takeIf { it.isNotEmpty() }
-                            ?: first.optJSONObject("invalidationContinuationData")?.optNonNullString("continuation")
-                                ?.takeIf { it.isNotEmpty() }
-                            ?: first.optJSONObject("timedContinuationData")?.optNonNullString("continuation")
-                                ?.takeIf { it.isNotEmpty() }
-                        if (token != null) return token
-                    }
-                }
-            }
-        }
-
-        if (fallbackHtml.isNotEmpty()) {
-            return CONTINUATION_FALLBACK_REGEX.find(fallbackHtml)?.groupValues?.getOrNull(1)
-        }
-        return null
-    }
-
-    private fun extractReloadContinuation(item: JSONObject): String? {
-        return item.optJSONObject("continuation")
-            ?.optJSONObject("reloadContinuationData")
-            ?.optNonNullString("continuation")
-            ?.takeIf { it.isNotEmpty() }
     }
 
     fun shortcodeToUnicode(shortcut: String): String {
@@ -547,114 +343,109 @@ object YouTubeMessageParser {
         }
     }
 
-    fun extractRunTextOrEmoji(run: JSONObject): String? {
-        if (run.has("text") && !run.isNull("text")) {
-            return run.optNonNullString("text")
-        }
-
-        val emojiObj = run.optJSONObject("emoji") ?: return null
-        val emojiId = emojiObj.optNonNullString("emojiId")
-        if (emojiId.isNotEmpty() && !emojiId.startsWith("UC") && emojiId.any { it.code > 0x7F }) {
-            return emojiId
-        }
-
-        val label = emojiObj.optJSONObject("image")
-            ?.optJSONObject("accessibility")
-            ?.optJSONObject("accessibilityData")
-            ?.optNonNullString("label")
-            .orEmpty()
-        if (label.isNotEmpty() && label.any { it.code > 0x7F } && label.codePointCount(0, label.length) <= 2) {
-            return label
-        }
-
-        val shortcut = emojiObj.optJSONArray("shortcuts")
-            ?.let { arr -> if (arr.length() > 0 && !arr.isNull(0)) arr.optString(0, "") else "" }
-            .orEmpty()
-        if (shortcut.isNotEmpty()) {
-            return shortcodeToUnicode(shortcut)
-        }
-        return null
+    fun expandShortcodes(text: String): String {
+        if (!text.contains(':')) return text
+        return SHORTCODE_REGEX.replace(text) { match -> shortcodeToUnicode(match.value) }
     }
 
-    private fun extractMessageText(runs: JSONArray?): String {
-        if (runs == null) return ""
-        val sb = StringBuilder()
-        for (i in 0 until runs.length()) {
-            val run = runs.optJSONObject(i) ?: continue
-            extractRunTextOrEmoji(run)?.let { sb.append(it) }
-        }
-        return sb.toString().trim()
-    }
-
-    fun parseTimestampUsec(renderer: JSONObject): Long {
-        val raw = renderer.opt("timestampUsec") ?: return 0L
-        return when (raw) {
-            is Number -> raw.toLong().coerceAtLeast(0L)
-            is String -> raw.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
-            else -> 0L
+    fun parsePublishedAtUsec(publishedAt: String?): Long {
+        val clean = publishedAt?.trim().orEmpty()
+        if (clean.isEmpty()) return 0L
+        return try {
+            val instant = Instant.parse(clean)
+            instant.epochSecond * 1_000_000L + (instant.nano / 1_000L)
+        } catch (_: Exception) {
+            0L
         }
     }
 
-    fun parseChatAction(action: JSONObject): ParsedChatAction? {
-        val item = action.optJSONObject("addChatItemAction")?.optJSONObject("item") ?: return null
+    fun isChatEndedEvent(item: JSONObject): Boolean =
+        item.optJSONObject("snippet")?.optNonNullString("type") == "chatEndedEvent"
 
-        val textRenderer = item.optJSONObject("liveChatTextMessageRenderer")
-        if (textRenderer != null) {
-            val msgId = textRenderer.optNonNullString("id")
-            val authorName = textRenderer.optJSONObject("authorName")
-                ?.optNonNullString("simpleText")
-                ?.let(ChatMessage::normalizeAuthor)
-                ?.takeIf { it.isNotBlank() }
-                ?: "Anonymous"
-            val authorId = textRenderer.optNonNullString("authorExternalChannelId").takeIf { it.isNotEmpty() }
-            val timestampUsec = parseTimestampUsec(textRenderer)
-            val text = extractMessageText(textRenderer.optJSONObject("message")?.optJSONArray("runs"))
-            if (text.isEmpty()) return null
+    fun parseLiveChatMessage(item: JSONObject): ParsedChatAction? {
+        val snippet = item.optJSONObject("snippet") ?: return null
+        if (!snippet.optBoolean("hasDisplayContent", true)) return null
 
-            return ParsedChatAction(
-                msgId = msgId,
-                authorName = authorName,
-                authorId = authorId,
-                text = text,
-                isSuperchat = false,
-                timestampUsec = timestampUsec
-            )
-        }
+        val type = snippet.optNonNullString("type")
+        val msgId = item.optNonNullString("id").trim()
+        val timestampUsec = parsePublishedAtUsec(snippet.optNonNullString("publishedAt"))
+        val authorDetails = item.optJSONObject("authorDetails")
+        val authorName = authorDetails?.optNonNullString("displayName")
+            ?.let(ChatMessage::normalizeAuthor)
+            ?.takeIf { it.isNotBlank() }
+            ?: "Anonymous"
+        val authorId = authorDetails?.optNonNullString("channelId")?.trim()?.takeIf { it.isNotEmpty() }
 
-        val paidRenderer = item.optJSONObject("liveChatPaidMessageRenderer")
-        if (paidRenderer != null) {
-            val msgId = paidRenderer.optNonNullString("id")
-            val authorName = paidRenderer.optJSONObject("authorName")
-                ?.optNonNullString("simpleText")
-                ?.let(ChatMessage::normalizeAuthor)
-                ?.takeIf { it.isNotBlank() }
-                ?: "Anonymous"
-            val authorId = paidRenderer.optNonNullString("authorExternalChannelId").takeIf { it.isNotEmpty() }
-            val timestampUsec = parseTimestampUsec(paidRenderer)
-            val amount = paidRenderer.optJSONObject("purchaseAmountText")
-                ?.optNonNullString("simpleText")
-                ?.trim()
-                .orEmpty()
-            val userText = extractMessageText(paidRenderer.optJSONObject("message")?.optJSONArray("runs"))
-
-            val finalText = when {
-                amount.isNotEmpty() && userText.isNotEmpty() -> "Super Chat ($amount): $userText"
-                amount.isNotEmpty() -> "Super Chat: $amount"
-                userText.isNotEmpty() -> userText
-                else -> return null
+        val (rawText, isPriority) = when (type) {
+            "textMessageEvent" -> {
+                val text = snippet.optJSONObject("textMessageDetails")?.optNonNullString("messageText")
+                    ?.trim()
+                    ?.ifEmpty { snippet.optNonNullString("displayMessage").trim() }
+                    ?: snippet.optNonNullString("displayMessage").trim()
+                text to false
             }
-
-            return ParsedChatAction(
-                msgId = msgId,
-                authorName = authorName,
-                authorId = authorId,
-                text = finalText,
-                isSuperchat = true,
-                timestampUsec = timestampUsec
-            )
+            "superChatEvent" -> {
+                val details = snippet.optJSONObject("superChatDetails")
+                val amount = details?.optNonNullString("amountDisplayString")?.trim().orEmpty()
+                val userComment = details?.optNonNullString("userComment")?.trim().orEmpty()
+                val formatted = when {
+                    amount.isNotEmpty() && userComment.isNotEmpty() -> "Super Chat ($amount): $userComment"
+                    amount.isNotEmpty() -> "Super Chat: $amount"
+                    userComment.isNotEmpty() -> userComment
+                    else -> snippet.optNonNullString("displayMessage").trim()
+                }
+                formatted to true
+            }
+            "superStickerEvent" -> {
+                val details = snippet.optJSONObject("superStickerDetails")
+                val amount = details?.optNonNullString("amountDisplayString")?.trim().orEmpty()
+                val altText = details?.optJSONObject("superStickerMetadata")
+                    ?.optNonNullString("altText")
+                    ?.trim()
+                    .orEmpty()
+                val formatted = when {
+                    amount.isNotEmpty() && altText.isNotEmpty() -> "Super Sticker ($amount): $altText"
+                    amount.isNotEmpty() -> "Super Sticker: $amount"
+                    else -> snippet.optNonNullString("displayMessage").trim()
+                }
+                formatted to true
+            }
+            "newSponsorEvent" -> {
+                val details = snippet.optJSONObject("newSponsorDetails")
+                val level = details?.optNonNullString("memberLevelName")?.trim().orEmpty()
+                val display = snippet.optNonNullString("displayMessage").trim()
+                    .ifEmpty { if (level.isNotEmpty()) "New member ($level)" else "New member" }
+                display to true
+            }
+            "memberMilestoneChatEvent" -> {
+                val details = snippet.optJSONObject("memberMilestoneChatDetails")
+                val comment = details?.optNonNullString("userComment")?.trim().orEmpty()
+                val display = snippet.optNonNullString("displayMessage").trim()
+                val text = when {
+                    display.isNotEmpty() -> display
+                    comment.isNotEmpty() -> comment
+                    else -> ""
+                }
+                text to true
+            }
+            "membershipGiftingEvent" -> {
+                snippet.optNonNullString("displayMessage").trim() to true
+            }
+            // Skip giftMembershipReceivedEvent (avoids TTS flood on bulk gift drops) and system tombstones.
+            else -> return null
         }
 
-        return null
+        val finalText = expandShortcodes(rawText.trim())
+        if (finalText.isEmpty()) return null
+
+        return ParsedChatAction(
+            msgId = msgId,
+            authorName = authorName,
+            authorId = authorId,
+            text = finalText,
+            isSuperchat = isPriority,
+            timestampUsec = timestampUsec
+        )
     }
 
     /**

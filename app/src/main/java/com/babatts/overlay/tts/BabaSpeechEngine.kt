@@ -105,6 +105,53 @@ class BabaSpeechEngine(
 
         private const val PREF_BANNED_AUTHORS = "banned_authors"
         private const val PREF_BANNED_AUTHOR_IDS = "banned_author_ids"
+        internal const val BAN_RETENTION_MS = 30L * 24L * 60L * 60L * 1000L
+
+        internal fun decodeBannedEntries(
+            rawEntries: Set<String>?,
+            normalize: (String) -> String,
+            nowMs: Long
+        ): Pair<ConcurrentHashMap<String, Long>, Boolean> {
+            val entries = ConcurrentHashMap<String, Long>()
+            var needsPersist = false
+            rawEntries?.forEach { raw ->
+                val sep = raw.lastIndexOf('\t')
+                val parsedExpiry = if (sep > 0) raw.substring(sep + 1).toLongOrNull() else null
+                val rawKey = if (parsedExpiry != null) raw.substring(0, sep) else raw
+                val key = normalize(rawKey)
+                if (key.isEmpty()) {
+                    needsPersist = true
+                    return@forEach
+                }
+                val expiresAt = parsedExpiry ?: (nowMs + BAN_RETENTION_MS).also { needsPersist = true }
+                if (expiresAt > nowMs) {
+                    val existing = entries[key]
+                    if (existing == null || expiresAt > existing) entries[key] = expiresAt
+                } else {
+                    needsPersist = true
+                }
+            }
+            return entries to needsPersist
+        }
+
+        internal fun encodeBannedEntries(entries: Map<String, Long>, nowMs: Long): Set<String> {
+            return entries.entries
+                .filter { it.value > nowMs }
+                .map { "${it.key}\t${it.value}" }
+                .toSet()
+        }
+
+        internal fun pruneExpiredBans(entries: MutableMap<String, Long>, nowMs: Long): Boolean {
+            var removed = false
+            val iterator = entries.entries.iterator()
+            while (iterator.hasNext()) {
+                if (iterator.next().value <= nowMs) {
+                    iterator.remove()
+                    removed = true
+                }
+            }
+            return removed
+        }
         private val ASCII_WORD_REGEX = Regex("[a-z]+")
 
         private val STRONG_HINGLISH_KEYWORDS = setOf(
@@ -395,8 +442,9 @@ class BabaSpeechEngine(
 
     private val priorityQueue = ConcurrentLinkedDeque<ChatMessage>()
     private val queue = ConcurrentLinkedDeque<ChatMessage>()
-    private val bannedAuthors = ConcurrentHashMap.newKeySet<String>()
-    private val bannedAuthorIds = ConcurrentHashMap.newKeySet<String>()
+    private val banLock = Any()
+    private val bannedAuthors: ConcurrentHashMap<String, Long>
+    private val bannedAuthorIds: ConcurrentHashMap<String, Long>
     private val prefs = context.applicationContext.getSharedPreferences("baba_overlay_prefs", Context.MODE_PRIVATE)
 
     @Volatile
@@ -503,13 +551,21 @@ class BabaSpeechEngine(
     }
 
     init {
-        prefs.getStringSet(PREF_BANNED_AUTHORS, null)?.forEach {
-            // Older builds stored names with YouTube's leading "@".
-            val name = ChatMessage.normalizeAuthor(it).lowercase(Locale.ROOT)
-            if (name.isNotEmpty()) bannedAuthors.add(name)
-        }
-        prefs.getStringSet(PREF_BANNED_AUTHOR_IDS, null)?.forEach {
-            if (it.isNotBlank()) bannedAuthorIds.add(it)
+        val nowMs = System.currentTimeMillis()
+        val (loadedAuthors, migrateAuthors) = decodeBannedEntries(
+            prefs.getStringSet(PREF_BANNED_AUTHORS, null),
+            normalize = { ChatMessage.normalizeAuthor(it).lowercase(Locale.ROOT) },
+            nowMs = nowMs
+        )
+        val (loadedIds, migrateIds) = decodeBannedEntries(
+            prefs.getStringSet(PREF_BANNED_AUTHOR_IDS, null),
+            normalize = { it.trim() },
+            nowMs = nowMs
+        )
+        bannedAuthors = loadedAuthors
+        bannedAuthorIds = loadedIds
+        if (migrateAuthors || migrateIds) {
+            persistBans(nowMs)
         }
         tts = TextToSpeech(context.applicationContext, this)
     }
@@ -701,12 +757,19 @@ class BabaSpeechEngine(
     }
 
     fun isAuthorBanned(author: String, authorId: String? = null): Boolean {
+        val nowMs = System.currentTimeMillis()
         val cleanId = authorId?.trim().orEmpty()
-        if (cleanId.isNotEmpty() && bannedAuthorIds.contains(cleanId)) {
-            return true
-        }
         val cleanName = ChatMessage.normalizeAuthor(author).lowercase(Locale.ROOT)
-        return cleanName.isNotEmpty() && bannedAuthors.contains(cleanName)
+        synchronized(banLock) {
+            val pruned = pruneExpiredBans(bannedAuthors, nowMs) or pruneExpiredBans(bannedAuthorIds, nowMs)
+            if (pruned) {
+                persistBans(nowMs)
+            }
+            if (cleanId.isNotEmpty() && bannedAuthorIds.containsKey(cleanId)) {
+                return true
+            }
+            return cleanName.isNotEmpty() && bannedAuthors.containsKey(cleanName)
+        }
     }
 
     private fun matchesBan(msg: ChatMessage, author: String, authorId: String?): Boolean {
@@ -716,17 +779,17 @@ class BabaSpeechEngine(
         return targetName.isNotEmpty() && ChatMessage.normalizeAuthor(msg.author).equals(targetName, ignoreCase = true)
     }
 
-    private fun persistBans() {
+    private fun persistBans(nowMs: Long = System.currentTimeMillis()) {
         prefs.edit()
-            .putStringSet(PREF_BANNED_AUTHORS, bannedAuthors.toSet())
-            .putStringSet(PREF_BANNED_AUTHOR_IDS, bannedAuthorIds.toSet())
+            .putStringSet(PREF_BANNED_AUTHORS, encodeBannedEntries(bannedAuthors, nowMs))
+            .putStringSet(PREF_BANNED_AUTHOR_IDS, encodeBannedEntries(bannedAuthorIds, nowMs))
             .apply()
     }
 
     fun enqueue(message: ChatMessage, isPriority: Boolean = false) {
         if (isShutDown || isAuthorBanned(message.author, message.authorId)) {
             if (!isShutDown) {
-                Log.d(TAG, "Ignoring banned author: ${message.author}")
+                Log.d(TAG, "Ignoring message from banned author")
             }
             return
         }
@@ -784,15 +847,22 @@ class BabaSpeechEngine(
     }
 
     fun banAuthor(author: String, authorId: String? = null) {
+        val nowMs = System.currentTimeMillis()
+        val expiresAt = nowMs + BAN_RETENTION_MS
         val cleanName = ChatMessage.normalizeAuthor(author)
-        if (cleanName.isNotEmpty()) {
-            bannedAuthors.add(cleanName.lowercase(Locale.ROOT))
-        }
         val cleanId = authorId?.trim().orEmpty()
-        if (cleanId.isNotEmpty()) {
-            bannedAuthorIds.add(cleanId)
+        val totalBanned = synchronized(banLock) {
+            pruneExpiredBans(bannedAuthors, nowMs)
+            pruneExpiredBans(bannedAuthorIds, nowMs)
+            if (cleanName.isNotEmpty()) {
+                bannedAuthors[cleanName.lowercase(Locale.ROOT)] = expiresAt
+            }
+            if (cleanId.isNotEmpty()) {
+                bannedAuthorIds[cleanId] = expiresAt
+            }
+            persistBans(nowMs)
+            (bannedAuthors.keys + bannedAuthorIds.keys).size
         }
-        persistBans()
 
         var skippedCurrent: ChatMessage? = null
         var skippedWasStarted = false
@@ -837,7 +907,6 @@ class BabaSpeechEngine(
             mainHandler.post { processNextInQueue() }
         }
 
-        val totalBanned = (bannedAuthors + bannedAuthorIds).size
         listener.onStateChanged(isMuted, totalBanned)
     }
 
@@ -870,7 +939,14 @@ class BabaSpeechEngine(
         } else {
             mainHandler.post { processNextInQueue() }
         }
-        listener.onStateChanged(newMuted, (bannedAuthors + bannedAuthorIds).size)
+        val totalBanned = synchronized(banLock) {
+            val nowMs = System.currentTimeMillis()
+            if (pruneExpiredBans(bannedAuthors, nowMs) or pruneExpiredBans(bannedAuthorIds, nowMs)) {
+                persistBans(nowMs)
+            }
+            (bannedAuthors.keys + bannedAuthorIds.keys).size
+        }
+        listener.onStateChanged(newMuted, totalBanned)
         return newMuted
     }
 

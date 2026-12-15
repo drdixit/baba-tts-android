@@ -592,4 +592,129 @@ class YouTubeLiveApiTest {
         val pagedReq = server.takeRequest()
         assertTrue(pagedReq.path.orEmpty().contains("pageToken=tok2"))
     }
+
+    @Test
+    fun resolveChannelHandlesUcIdHandleAndLegacyUsername() {
+        val ucId = "UC1234567890abcdefghijkl"
+        enqueueItems("""{"id":"$ucId","snippet":{"title":"Baba Live"},"contentDetails":{"relatedPlaylists":{"uploads":"UU1234567890abcdefghijkl"}}}""")
+        val byHandle = api.resolveChannel("tok", "@BabaLive")
+        assertNotNull(byHandle)
+        assertEquals(ucId, byHandle!!.id)
+        assertEquals("UU1234567890abcdefghijkl", byHandle.uploadsPlaylistId)
+        val req1 = server.takeRequest()
+        assertTrue(req1.path.orEmpty().contains("forHandle=%40BabaLive"))
+
+        enqueue("""{"items":[]}""")
+        enqueueItems("""{"id":"$ucId","snippet":{"title":"Legacy"},"contentDetails":{"relatedPlaylists":{"uploads":"UU1234567890abcdefghijkl"}}}""")
+        val byUser = api.resolveChannel("tok", "LegacyUser")
+        assertNotNull(byUser)
+        assertEquals(ucId, byUser!!.id)
+        assertTrue(server.takeRequest().path.orEmpty().contains("forHandle=%40LegacyUser"))
+        assertTrue(server.takeRequest().path.orEmpty().contains("forUsername=LegacyUser"))
+    }
+
+    @Test
+    fun findChannelActiveLiveChatUsesUploadsBeforeSearchFallback() {
+        val ucId = "UC1234567890abcdefghijkl"
+        enqueueItems("""{"contentDetails":{"videoId":"vid_vod_001"}}""", """{"contentDetails":{"videoId":"vid_live_02"}}""")
+        enqueueItems(
+            """{"id":"vid_vod_001","snippet":{"title":"Old VOD","liveBroadcastContent":"none"},"liveStreamingDetails":{}}""",
+            """{"id":"vid_live_02","snippet":{"title":"Live Now","liveBroadcastContent":"live"},"liveStreamingDetails":{"activeLiveChatId":"chat-xyz"}}"""
+        )
+
+        val live = api.findChannelActiveLiveChat("tok", ucId, uploadsPlaylistId = "UU1234567890abcdefghijkl", allowSearchFallback = true)
+        assertNotNull(live)
+        assertEquals("vid_live_02", live!!.videoId)
+        assertEquals("chat-xyz", live.activeLiveChatId)
+        assertEquals(2, server.requestCount)
+        assertTrue(server.takeRequest().path.orEmpty().startsWith("/playlistItems"))
+        assertTrue(server.takeRequest().path.orEmpty().startsWith("/videos"))
+    }
+
+    @Test
+    fun findChannelActiveLiveChatFallsBackToSearchOnlyWhenAllowed() {
+        val ucId = "UC1234567890abcdefghijkl"
+        enqueue("""{"items":[]}""")
+        assertNull(api.findChannelActiveLiveChat("tok", ucId, uploadsPlaylistId = "UU1234567890abcdefghijkl", allowSearchFallback = false))
+        assertEquals(1, server.requestCount)
+        server.takeRequest()
+
+        enqueue("""{"items":[]}""")
+        enqueue("""{"items":[{"id":{"videoId":"vid_search1"}}]}""")
+        enqueueItems("""{"id":"vid_search1","snippet":{"title":"Buried Stream","liveBroadcastContent":"live"},"liveStreamingDetails":{"activeLiveChatId":"chat-search"}}""")
+        var searchRan = false
+        val live = api.findChannelActiveLiveChat(
+            "tok",
+            ucId,
+            uploadsPlaylistId = "UU1234567890abcdefghijkl",
+            allowSearchFallback = true,
+            onSearchExecuted = { searchRan = true }
+        )
+        assertTrue(searchRan)
+        assertNotNull(live)
+        assertEquals("vid_search1", live!!.videoId)
+        assertEquals("chat-search", live.activeLiveChatId)
+        server.takeRequest()
+        assertTrue(server.takeRequest().path.orEmpty().startsWith("/search"))
+        assertTrue(server.takeRequest().path.orEmpty().startsWith("/videos"))
+    }
+
+    @Test
+    fun broadcastAndVideoChatDiscoveryReturnActiveLiveChatId() {
+        enqueueItems("""{"id":"b1","snippet":{"title":"My Stream","liveChatId":"chat-b1"},"status":{"lifeCycleStatus":"live"}}""")
+        val broadcastChat = api.getBroadcastLiveChat("tok", "b1")
+        assertNotNull(broadcastChat)
+        assertEquals("chat-b1", broadcastChat!!.activeLiveChatId)
+        assertTrue(server.takeRequest().path.orEmpty().contains("/liveBroadcasts"))
+
+        enqueueItems("""{"id":"b2","snippet":{"title":"Active Own","liveChatId":"chat-b2"},"status":{"lifeCycleStatus":"live"}}""")
+        val ownChat = api.findOwnActiveBroadcastChat("tok")
+        assertNotNull(ownChat)
+        assertEquals("b2", ownChat!!.videoId)
+        assertEquals("chat-b2", ownChat.activeLiveChatId)
+        assertTrue(server.takeRequest().path.orEmpty().contains("broadcastStatus=active"))
+
+        enqueueItems("""{"id":"v3","snippet":{"title":"Direct Vid","liveBroadcastContent":"live"},"liveStreamingDetails":{"activeLiveChatId":"chat-v3"}}""")
+        val vidChat = api.getVideoLiveChat("tok", "v3")
+        assertNotNull(vidChat)
+        assertEquals("chat-v3", vidChat!!.activeLiveChatId)
+        assertTrue(server.takeRequest().path.orEmpty().contains("/videos"))
+    }
+
+    @Test
+    fun listLiveChatMessagesParsesTokenIntervalAndOfflineAt() {
+        enqueue(
+            """
+            {
+              "nextPageToken": "page-2",
+              "pollingIntervalMillis": 2500,
+              "offlineAt": null,
+              "items": [
+                {
+                  "id": "m1",
+                  "snippet": {
+                    "type": "textMessageEvent",
+                    "publishedAt": "2026-12-07T08:00:00Z",
+                    "hasDisplayContent": true,
+                    "displayMessage": "Hello!"
+                  },
+                  "authorDetails": {
+                    "channelId": "UCviewer",
+                    "displayName": "Viewer"
+                  }
+                }
+              ]
+            }
+            """.trimIndent()
+        )
+        val page = api.listLiveChatMessages("tok", "chat-1", pageToken = "page-1")
+        assertEquals("page-2", page.nextPageToken)
+        assertEquals(2500L, page.pollingIntervalMillis)
+        assertNull(page.offlineAt)
+        assertEquals(1, page.items.length())
+        val req = server.takeRequest()
+        assertTrue(req.path.orEmpty().contains("/liveChat/messages"))
+        assertTrue(req.path.orEmpty().contains("liveChatId=chat-1"))
+        assertTrue(req.path.orEmpty().contains("pageToken=page-1"))
+    }
 }
