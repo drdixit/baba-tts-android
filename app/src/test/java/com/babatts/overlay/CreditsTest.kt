@@ -98,6 +98,36 @@ class CreditsTest {
         assertFalse("old combined MIT file should be gone", File("src/main/res/raw/mit_licenses.txt").exists())
     }
 
+    @Test
+    fun kotlinxIoCarriesNotice() {
+        val notice = credits.single { it.name == "kotlinx-io" }.notice
+        assertTrue(notice.contains("kotlinx-io library."))
+        assertTrue(notice.contains("Copyright 2017-2023 JetBrains s.r.o and respective authors and developers"))
+    }
+
+    @Test
+    fun rnnoiseCreditsEveryCompiledHolder() {
+        val copyright = credits.single { it.name == "RNNoise" }.copyright
+        for (holder in listOf(
+            "Jean-Marc Valin", "Amazon", "Mozilla", "Xiph.Org Foundation", "Mark Borgerding",
+            "2007-2008 CSIRO", "2008-2011 Octasic Inc.", "2018 Gregor Richards", "2018 David Rowe", "2013 Parrot"
+        )) {
+            assertTrue(holder, copyright.contains(holder))
+        }
+    }
+
+    @Test
+    fun googleSdkEntriesCarryThirdPartyNotices() {
+        for (name in listOf("Google Play In-App Updates", "Google Play services (Basement, Tasks)")) {
+            val credit = credits.single { it.name == name }
+            assertEquals(name, "google_sdk_third_party", credit.noticeFile)
+            assertNotNull(name, Credits.noticeRes(credit.noticeFile!!))
+        }
+        val text = File("src/main/res/raw/notice_google_sdk_third_party.txt").readText()
+        assertTrue(text.contains("Copyright (c) 2007-2009, JSR305 expert group"))
+        assertTrue(text.contains("Copyright (c) 2008 Kohsuke Kawaguchi and codehaus.org."))
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun parseRejectsUnknownShape() {
         Credits.parse("""{"credits":[{"name":"x"}]}""")

@@ -58,7 +58,8 @@
         "org.jetbrains.kotlinx:kotlinx-io-core-jvm",
         "org.jetbrains.kotlinx:kotlinx-io-bytestring",
         "org.jetbrains.kotlinx:kotlinx-io-bytestring-jvm"
-      ]
+      ],
+      "notice": "=========================================================================\n==  NOTICE file corresponding to the section 4 d of                    ==\n==  the Apache License, Version 2.0,                                   ==\n==  in this case for the kotlinx-io library.                          ==\n=========================================================================\n\nkotlinx-io library.\nCopyright 2017-2023 JetBrains s.r.o and respective authors and developers"
     },
     {
       "name": "kotlinx.serialization",
@@ -138,7 +139,7 @@
     },
     {
       "name": "RNNoise",
-      "copyright": "Copyright (c) 2007-2017, 2024 Jean-Marc Valin\nCopyright (c) 2023 Amazon\nCopyright (c) 2017, Mozilla\nCopyright (c) 2005-2017, Xiph.Org Foundation\nCopyright (c) 2003-2004, Mark Borgerding",
+      "copyright": "Copyright (c) 2007-2017, 2024 Jean-Marc Valin\nCopyright (c) 2023 Amazon\nCopyright (c) 2017, Mozilla\nCopyright (c) 2005-2017, Xiph.Org Foundation\nCopyright (c) 2003-2004, Mark Borgerding\nAdditional holders named in RNNoise source files compiled into the app:\nCopyright (c) 2007-2008 CSIRO\nCopyright (c) 2008-2011 Octasic Inc.\nCopyright (c) 2018 Gregor Richards\nCopyright (c) 2018 David Rowe\nCopyright (c) 2013 Parrot",
       "licence": "bsd_3_clause_rnnoise",
       "url": "https://github.com/xiph/rnnoise",
       "modules": []
@@ -218,7 +219,8 @@
       "url": "https://developer.android.com/guide/playcore/in-app-updates",
       "modules": [
         "com.google.android.play:*"
-      ]
+      ],
+      "noticeFile": "google_sdk_third_party"
     },
     {
       "name": "Google Play services (Basement, Tasks)",
@@ -227,7 +229,8 @@
       "url": "https://developers.google.com/android/guides/overview",
       "modules": [
         "com.google.android.gms:*"
-      ]
+      ],
+      "noticeFile": "google_sdk_third_party"
     }
   ]
 }

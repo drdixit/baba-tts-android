@@ -91,10 +91,11 @@ object LicencesDialog {
         val body = buildList {
             add(credit.copyright)
             if (credit.notice.isNotBlank()) add(credit.notice)
+            credit.noticeFile?.let(Credits::noticeRes)?.let { add(readRaw(context, it)) }
             add(credit.url)
             add(licence.title)
             licence.textRes?.let { res ->
-                add(context.resources.openRawResource(res).bufferedReader().use { it.readText() }.trim())
+                add(readRaw(context, res))
             }
         }.joinToString("\n\n")
         val builder = MaterialAlertDialogBuilder(context)
@@ -109,4 +110,7 @@ object LicencesDialog {
         }
         onShown(builder.show())
     }
+
+    private fun readRaw(context: Context, res: Int): String =
+        context.resources.openRawResource(res).bufferedReader().use { it.readText() }.trim()
 }

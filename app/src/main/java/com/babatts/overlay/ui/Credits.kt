@@ -12,7 +12,9 @@ data class Credit(
     val licence: String,
     val url: String,
     val modules: List<String>,
-    val notice: String
+    val notice: String,
+    /** Key of a bundled raw notice file shown below [notice], see [Credits.noticeRes]. */
+    val noticeFile: String? = null
 )
 
 /** A licence the app credits under: either its full text is bundled, or its terms are linked. */
@@ -49,6 +51,14 @@ object Credits {
 
     fun licence(key: String): Licence? = LICENCES.firstOrNull { it.key == key }
 
+    /** Bundled notice files a credit can point at with `noticeFile`. */
+    private val NOTICE_FILES: Map<String, Int> = mapOf(
+        "google_sdk_third_party" to R.raw.notice_google_sdk_third_party
+    )
+
+    @RawRes
+    fun noticeRes(key: String): Int? = NOTICE_FILES[key]
+
     /** Parses `credits.json`; throws [IllegalArgumentException] if an entry lacks a required field. */
     fun parse(json: String): List<Credit> {
         try {
@@ -62,7 +72,8 @@ object Credits {
                     licence = item.getString("licence"),
                     url = item.getString("url"),
                     modules = if (modules == null) emptyList() else (0 until modules.length()).map { modules.getString(it) },
-                    notice = item.optString("notice", "")
+                    notice = item.optString("notice", ""),
+                    noticeFile = if (item.has("noticeFile")) item.getString("noticeFile") else null
                 )
             }
         } catch (e: JSONException) {
