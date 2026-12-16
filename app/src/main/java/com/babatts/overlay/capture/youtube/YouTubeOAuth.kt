@@ -15,7 +15,7 @@ import java.util.Base64
  */
 object YouTubeOAuth {
     /** The "Baba TTS release" Android OAuth client (with Custom URI scheme enabled). Client IDs are public. */
-    const val CLIENT_ID = "7677916876-soig1akf48sa067olrtudv8o5ej69dik.apps.googleusercontent.com"
+    const val CLIENT_ID = "7677916876-j1bibocjebiudh74p7iajo3rhis11qi9.apps.googleusercontent.com"
     const val REDIRECT_SCHEME = "com.babatts.overlay"
     const val REDIRECT_PATH = "/oauth2redirect"
     const val REDIRECT_URI = "$REDIRECT_SCHEME:$REDIRECT_PATH"
