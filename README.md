@@ -30,10 +30,9 @@ A native Android streaming companion app for **Baba TTS**, providing an always-o
 5. **Light & dark theme:**
    - The gear at the top opens Settings: System (default), Light or Dark, plus licences and the app version. The floating overlay is always dark glass.
 
-6. **In-app updates (never automatic):**
-   - Settings → **Check for updates** asks GitHub for a newer `v*` release. Nothing is checked, downloaded or installed until the user taps it, and then **Update now**.
-   - The APK must come from this repo's release downloads and match the release's `SHA256SUMS.txt`. Before Android sees it, the app checks it is the same package, a higher `versionCode`, and signed with the same key as the installed copy; Android then shows its own install screen.
-   - The first update asks the user to allow **Install unknown apps** for Baba TTS. Updates are blocked while recording or live. The app closes while Android installs the update.
+6. **Updates (never automatic):**
+   - Settings → **Check for updates** uses **Google Play In-App Updates**, which only works for copies installed from Google Play. If Play can't offer an update, it opens the app's Play Store listing instead.
+   - Copies installed from the website or GitHub (`baba-tts-android.apk`) are updated by downloading the newest APK again and installing it over the old one. This works because every release is signed with the same key.
 
 ---
 
@@ -108,7 +107,7 @@ keyPassword=...
 - Releases from v0.1.0-beta on are signed with a new release key (rotated 2026-12-15), so v0.0.13-beta and earlier must be uninstalled once before installing v0.1.0-beta.
 
 ### Publishing a release
-Attach the APK to a GitHub release tagged `vX.Y.Z-beta` twice: as `baba-tts-android-vX.Y.Z-beta.apk` and as `baba-tts-android.apk`, plus a `SHA256SUMS.txt` (`sha256sum` format) listing both. The website's download button links to `releases/latest/download/baba-tts-android.apk`, so every release needs the fixed-name copy.
+Attach the APK to a GitHub release tagged `vX.Y.Z-beta` twice: as `baba-tts-android-vX.Y.Z-beta.apk` and as `baba-tts-android.apk`, plus a `SHA256SUMS.txt` (`sha256sum` format) listing both. The website's download button links to `releases/latest/download/baba-tts-android.apk`, so every release needs the fixed-name copy. Publish it as a normal release marked **Latest**, not a pre-release: `releases/latest` skips pre-releases, so the button would 404 or keep serving the old APK.
 
 ### Install on Device
 ```bash
@@ -193,5 +192,5 @@ Because external-browser PKCE web sign-in uses one Android OAuth client across d
 
 ### Quota Notes
 - YouTube Data API v3 has a default quota of **10,000 units/day**.
-- Starting a stream (`liveBroadcasts.insert` + `liveBroadcasts.bind` + `liveStreams.list`/`insert`) costs **under 20 units** (1 unit per call; Baba TTS reuses one persistent `liveStream` ID across sessions).
+- Starting a stream costs roughly **60–100 units**. Most of that is the 50-unit `videos.update` that sets the broadcast category. The `liveBroadcasts`/`liveStreams` calls (insert, bind, transition, and status polling until the stream is live) cost 1 unit each, and Baba TTS reuses one persistent `liveStream` ID across sessions.
 - Reading chat costs the most: `liveChatMessages.list` costs 5 units and is polled at most every 5 s, so up to **3,600 units per streamer-hour**. The quota belongs to the Google Cloud project and is shared by all users, so the default 10,000/day covers about **2.8 stream-hours per day** in total.
