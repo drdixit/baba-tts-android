@@ -105,10 +105,10 @@ keyPassword=...
 - `keys/` is git-ignored: the keystore and its passwords must **never be committed or pushed**. Back them up somewhere else too (password manager, USB drive): without them no update can ever be installed over an existing copy.
 - Without that file, release builds come out unsigned.
 - YouTube sign-in uses one Android OAuth client (with custom URI scheme enabled) for debug and release builds (see below); release keys need no extra OAuth client registration.
-- Releases from v0.0.6-beta on are signed with this key; earlier betas were debug-signed, so they must be uninstalled once.
+- Releases from v0.1.0-beta on are signed with a new release key (rotated 2026-12-15), so v0.0.13-beta and earlier must be uninstalled once before installing v0.1.0-beta.
 
 ### Publishing a release
-Attach the APK as `baba-tts-android-vX.Y.Z-beta.apk` plus a `SHA256SUMS.txt` (`sha256sum` format) to a GitHub prerelease tagged `vX.Y.Z-beta`. The in-app updater refuses releases without both.
+Attach the APK as `baba-tts-android-vX.Y.Z-beta.apk` plus a `SHA256SUMS.txt` (`sha256sum` format) to a GitHub release tagged `vX.Y.Z-beta`. The in-app updater refuses releases without both.
 
 ### Install on Device
 ```bash
