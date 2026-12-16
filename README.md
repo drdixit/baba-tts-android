@@ -108,7 +108,7 @@ keyPassword=...
 - Releases from v0.1.0-beta on are signed with a new release key (rotated 2026-12-15), so v0.0.13-beta and earlier must be uninstalled once before installing v0.1.0-beta.
 
 ### Publishing a release
-Attach the APK as `baba-tts-android-vX.Y.Z-beta.apk` plus a `SHA256SUMS.txt` (`sha256sum` format) to a GitHub release tagged `vX.Y.Z-beta`. The in-app updater refuses releases without both.
+Attach the APK to a GitHub release tagged `vX.Y.Z-beta` twice: as `baba-tts-android-vX.Y.Z-beta.apk` and as `baba-tts-android.apk`, plus a `SHA256SUMS.txt` (`sha256sum` format) listing both. The website's download button links to `releases/latest/download/baba-tts-android.apk`, so every release needs the fixed-name copy.
 
 ### Install on Device
 ```bash
@@ -193,4 +193,5 @@ Because external-browser PKCE web sign-in uses one Android OAuth client across d
 
 ### Quota Notes
 - YouTube Data API v3 has a default quota of **10,000 units/day**.
-- Creating a broadcast (`liveBroadcasts.insert` + `liveBroadcasts.bind` + `liveStreams.list`/`insert`) uses only a small fraction of the daily quota (around **100–200 units** per stream start, and Baba TTS reuses one persistent `liveStream` ID across sessions).
+- Starting a stream (`liveBroadcasts.insert` + `liveBroadcasts.bind` + `liveStreams.list`/`insert`) costs **under 20 units** (1 unit per call; Baba TTS reuses one persistent `liveStream` ID across sessions).
+- Reading chat costs the most: `liveChatMessages.list` costs 5 units and is polled at most every 5 s, so up to **3,600 units per streamer-hour**. The quota belongs to the Google Cloud project and is shared by all users, so the default 10,000/day covers about **2.8 stream-hours per day** in total.
