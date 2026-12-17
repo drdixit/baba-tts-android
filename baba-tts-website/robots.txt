@@ -1,5 +1,0 @@
-# Search engines and AI crawlers are welcome to index this site.
-User-agent: *
-Allow: /
-
-Sitemap: https://babatts.pages.dev/sitemap.xml

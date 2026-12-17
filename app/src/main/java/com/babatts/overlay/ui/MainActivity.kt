@@ -4109,8 +4109,8 @@ class MainActivity : AppCompatActivity() {
             }
         )
         val links = listOf(
-            R.string.terms_baba_privacy to "https://babatts.pages.dev/privacy",
-            R.string.terms_baba_terms to "https://babatts.pages.dev/terms",
+            R.string.terms_baba_privacy to "https://softechcomputers.net/babatts/privacy",
+            R.string.terms_baba_terms to "https://softechcomputers.net/babatts/terms",
             R.string.terms_youtube_tos to "https://www.youtube.com/t/terms",
             R.string.terms_google_privacy to "https://policies.google.com/privacy",
             R.string.terms_google_permissions to "https://myaccount.google.com/permissions"
