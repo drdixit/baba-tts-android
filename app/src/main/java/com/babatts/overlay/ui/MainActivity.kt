@@ -70,6 +70,7 @@ import com.babatts.overlay.ui.preview.StreamPreviewController
 import com.babatts.overlay.capture.youtube.BrowserLauncher
 import com.babatts.overlay.capture.youtube.YouTubeApiException
 import com.babatts.overlay.capture.youtube.YouTubeAuthHelper
+import com.babatts.overlay.capture.youtube.YouTubeDataRetention
 import com.babatts.overlay.capture.youtube.YouTubeErrorReason
 import com.babatts.overlay.capture.youtube.YouTubeLiveApi
 import com.babatts.overlay.capture.youtube.YouTubeOAuth
@@ -723,6 +724,21 @@ class MainActivity : AppCompatActivity() {
         streamPreview.refresh()
         if (savedInstanceState == null) handleConfirmEndIntent(intent)
         handleYouTubeAuthRedirect(intent)
+        refreshOldYouTubeData()
+    }
+
+    private fun refreshOldYouTubeData() {
+        val appContext = applicationContext
+        Thread({
+            YouTubeDataRetention.schedule(appContext)
+            if (!YouTubeDataRetention.runBlocking(appContext)) return@Thread
+            ytResultHandler.post {
+                if (isFinishing || isDestroyed) return@post
+                updateYouTubeStatusUi()
+                updateCaptureYouTubeUi()
+                updateCaptureStatusUi()
+            }
+        }, "yt-data-retention").start()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -3298,8 +3314,9 @@ class MainActivity : AppCompatActivity() {
         pendingYoutubeBroadcastId = null
         pendingBroadcastCreatedByApp = false
         clearExistingBroadcast()
-        ScreenCaptureManager.clearYouTubeSignIn(this)
+        // Sign out first, so a background refresh can't save the channel again after the clear.
         YouTubeAuthHelper.signOut(this)
+        ScreenCaptureManager.clearYouTubeSignIn(this)
         YouTubeChannelSheet.clearAvatarCache(this)
         if (FloatingOverlayService.isRunning) broadcastConfigUpdate(includeAzureFields = false)
         updateYouTubeStatusUi()

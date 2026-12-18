@@ -42,6 +42,7 @@ object ScreenCaptureManager {
     private const val PREF_YT_CHANNEL_TITLE = "capture_yt_channel_title"
     private const val PREF_YT_CHANNEL_HANDLE = "capture_yt_channel_handle"
     private const val PREF_YT_CHANNEL_THUMBNAIL = "capture_yt_channel_thumbnail"
+    private const val PREF_YT_CHANNEL_CHECKED_AT = "capture_yt_channel_checked_at"
     private const val PREF_YT_ACCOUNT_NAME = "capture_yt_account_name"
     private const val PREF_YT_LIVE_STREAM_ID = "capture_yt_live_stream_id"
     private const val PREF_YT_BROADCAST_TITLE = "capture_yt_broadcast_title"
@@ -332,7 +333,12 @@ object ScreenCaptureManager {
         val channelChanged = loadYouTubeChannelId(context) != channelId.trim()
         getPrefs(context).edit()
             // A reusable live stream belongs to one channel.
-            .apply { if (channelChanged) remove(PREF_YT_LIVE_STREAM_ID) }
+            .apply {
+                if (channelChanged) {
+                    remove(PREF_YT_LIVE_STREAM_ID)
+                    putLong(PREF_YT_CHANNEL_CHECKED_AT, System.currentTimeMillis())
+                }
+            }
             .putString(PREF_YT_ACCOUNT_NAME, accountName?.takeIf { it.isNotBlank() })
             .putBoolean(PREF_YT_SIGNED_IN, true)
             .putString(PREF_YT_CHANNEL_ID, channelId.trim())
@@ -349,9 +355,25 @@ object ScreenCaptureManager {
             .remove(PREF_YT_CHANNEL_TITLE)
             .remove(PREF_YT_CHANNEL_HANDLE)
             .remove(PREF_YT_CHANNEL_THUMBNAIL)
+            .remove(PREF_YT_CHANNEL_CHECKED_AT)
             .remove(PREF_YT_ACCOUNT_NAME)
             .remove(PREF_YT_LIVE_STREAM_ID)
             .apply()
+    }
+
+    /** When the saved channel details and live stream ID were last confirmed with YouTube; 0 if unknown. */
+    internal fun loadYouTubeChannelCheckedAt(context: Context): Long =
+        getPrefs(context).getLong(PREF_YT_CHANNEL_CHECKED_AT, 0L)
+
+    internal fun saveYouTubeChannelCheckedAt(context: Context, timeMs: Long) {
+        getPrefs(context).edit { putLong(PREF_YT_CHANNEL_CHECKED_AT, timeMs) }
+    }
+
+    /** Removes [streamId] unless a newer stream has replaced it. */
+    internal fun removeYouTubeLiveStreamId(context: Context, streamId: String) {
+        if (loadYouTubeLiveStreamId(context) == streamId) {
+            getPrefs(context).edit { remove(PREF_YT_LIVE_STREAM_ID) }
+        }
     }
 
     /** Google account chosen at sign-in, when reported by older Play Services builds. */

@@ -230,15 +230,28 @@ object YouTubeAuthHelper {
     private fun dropRefreshTokenIf(context: Context, gen: Long, encrypted: String) {
         synchronized(stateLock) {
             val p = prefs(context)
-            if (gen == generation && p.getString(PREF_REFRESH_TOKEN, null) == encrypted) {
-                generation++
-                cachedToken = null
-                cachedExpiresAt = 0L
-                p.edit { remove(PREF_REFRESH_TOKEN) }
-                ScreenCaptureManager.clearYouTubeSignIn(context)
-                YouTubeChannelSheet.clearAvatarCache(context)
-            }
+            if (p.getString(PREF_REFRESH_TOKEN, null) == encrypted) forgetSignIn(context, gen)
         }
+    }
+
+    /**
+     * Deletes the sign-in and channel details from this phone, unless the sign-in changed since
+     * [gen]. Doesn't revoke at Google, which would also sign out the user's other phones.
+     */
+    internal fun forgetSignIn(context: Context, gen: Long): Boolean = ifCurrent(gen) {
+        generation++
+        cachedToken = null
+        cachedExpiresAt = 0L
+        prefs(context).edit { remove(PREF_REFRESH_TOKEN) }
+        ScreenCaptureManager.clearYouTubeSignIn(context)
+        YouTubeChannelSheet.clearAvatarCache(context)
+    }
+
+    /** Runs [block] only if nobody signed in or out since [gen]; returns whether it ran. */
+    internal fun ifCurrent(gen: Long, block: () -> Unit): Boolean = synchronized(stateLock) {
+        if (gen != generation) return false
+        block()
+        true
     }
 
     /** Like [silentTokenBlocking], returning null for any failure. */

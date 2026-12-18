@@ -11,6 +11,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Keeps the daily YouTube data refresh/delete job scheduled across restarts -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- Audio, Camera & Network Permissions -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -85,6 +87,12 @@
             android:enabled="true"
             android:exported="false"
             android:foregroundServiceType="mediaProjection|microphone|camera" />
+
+        <!-- Refreshes or deletes saved YouTube channel details within 30 days -->
+        <service
+            android:name=".capture.youtube.YouTubeDataRetentionJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
 
     </application>
 
